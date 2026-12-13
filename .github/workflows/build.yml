@@ -34,6 +34,7 @@ jobs:
       - name: Compile CIA
         run: |
           export PATH="/opt/devkitpro/tools/bin:$PATH"
+          rm -f LumaHelper.cia LumaHelper.3dsx LumaHelper.elf
           if [ ! -f Makefile ]; then
             SRC_DIR="."
             [ -n "$(find source -maxdepth 1 -name '*.c' 2>/dev/null)" ] && SRC_DIR="source"
@@ -53,31 +54,43 @@ jobs:
               'include $(DEVKITARM)/3ds_rules' > Makefile
           fi
 
+          make clean || true
           make -j
           mkdir -p build assets
           ELF_FILE=$(find . -maxdepth 1 -name '*.elf' | head -n 1)
+          test -n "$ELF_FILE"
 
-          if [ ! -f LumaHelper.cia ] && [ -n "$ELF_FILE" ]; then
-            python3 -c 'import os,struct,zlib; mk=lambda p,w,h:(lambda r,ch,ih:open(p,"wb").write(b"\x89PNG\r\n\x1a\n"+ch(b"IHDR",ih)+ch(b"IDAT",zlib.compress(r))+ch(b"IEND",b"")))(b"".join(b"\x00"+b"\x1e\x90\xff\xff"*w for _ in range(h)),lambda t,d:struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff),struct.pack(">IIBBBBB",w,h,8,6,0,0,0)); os.path.exists("assets/banner.png") or mk("assets/banner.png",256,128); os.path.exists("assets/icon.png") or mk("assets/icon.png",48,48)'
-            if [ ! -f assets/audio.wav ]; then
-              python3 -c 'import wave; wf=wave.open("assets/audio.wav","wb"); wf.setnchannels(2); wf.setsampwidth(2); wf.setframerate(44100); wf.writeframes(b"\x00\x00\x00\x00"*22050); wf.close()'
-            fi
-            if [ ! -f build.rsf ]; then
-              printf '%s\n' \
-                'BasicInfo:' '  Title: "LumaHelper"' '  CompanyCode: "00"' '  ProductCode: "CTR-H-LMHP"' \
-                '  ContentType: Application' '  Logo: Homebrew' \
-                'TitleInfo:' '  UniqueId: 0x0F9800' '  Category: Application' \
-                'Option:' '  UseOnSD: true' '  FreeProductCode: true' '  MediaFootPadding: false' '  EnableCrypt: false' \
-                'AccessControlInfo:' '  CoreVersion: 2' '  DescVersion: 2' '  ReleaseKernelMajor: "02"' \
-                '  ReleaseKernelMinor: "33"' '  ExtSaveDataId: 0x0F9800' \
-                '  FileSystemAccess:' '    - DirectSdmc' \
-                '  ServiceAccessControl:' '    - am:net' '    - am:u' '    - fs:USER' '    - gsp::Gpu' '    - hid:USER' '    - apt:U' \
-                'SystemControlInfo:' '  SaveDataSize: 0KB' '  RemasterVersion: 0' '  StackSize: 0x00040000' > build.rsf
-            fi
-            bannertool makebanner -i assets/banner.png -a assets/audio.wav -o build/banner.bnr
-            bannertool makesmdh -s "Luma Helper" -l "EUR Game Tips & Scanner" -p "Homebrew" -i assets/icon.png -o build/icon.smdh
-            makerom -f cia -o LumaHelper.cia -elf "$ELF_FILE" -rsf build.rsf -banner build/banner.bnr -icon build/icon.smdh
+          if [ ! -f assets/banner.png ] || [ ! -f assets/icon.png ]; then
+            python3 -c '
+          import os, struct, zlib
+          def mk(p, w, h):
+              raw = b"".join(b"\x00" + b"\x1e\x90\xff\xff" * w for _ in range(h))
+              ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+              ih = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+              open(p, "wb").write(b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", ih) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b""))
+          os.path.exists("assets/banner.png") or mk("assets/banner.png", 256, 128)
+          os.path.exists("assets/icon.png") or mk("assets/icon.png", 48, 48)
+          '
           fi
+          if [ ! -f assets/audio.wav ]; then
+            python3 -c 'import wave; wf=wave.open("assets/audio.wav","wb"); wf.setnchannels(2); wf.setsampwidth(2); wf.setframerate(44100); wf.writeframes(b"\x00\x00\x00\x00"*22050); wf.close()'
+          fi
+          if [ ! -f build.rsf ]; then
+            printf '%s\n' \
+              'BasicInfo:' '  Title: "LumaHelper"' '  CompanyCode: "00"' '  ProductCode: "CTR-H-LMHP"' \
+              '  ContentType: Application' '  Logo: Homebrew' \
+              'TitleInfo:' '  UniqueId: 0x0F9800' '  Category: Application' \
+              'Option:' '  UseOnSD: true' '  FreeProductCode: true' '  MediaFootPadding: false' '  EnableCrypt: false' \
+              'AccessControlInfo:' '  CoreVersion: 2' '  DescVersion: 2' '  ReleaseKernelMajor: "02"' \
+              '  ReleaseKernelMinor: "33"' '  ExtSaveDataId: 0x0F9800' \
+              '  FileSystemAccess:' '    - DirectSdmc' \
+              '  ServiceAccessControl:' '    - am:net' '    - am:u' '    - fs:USER' '    - gsp::Gpu' '    - hid:USER' '    - apt:U' \
+              'SystemControlInfo:' '  SaveDataSize: 0KB' '  RemasterVersion: 0' '  StackSize: 0x00040000' > build.rsf
+          fi
+          bannertool makebanner -i assets/banner.png -a assets/audio.wav -o build/banner.bnr
+          bannertool makesmdh -s "Luma Helper" -l "EUR Game Tips & Scanner" -p "Homebrew" -i assets/icon.png -o build/icon.smdh
+          makerom -f cia -o LumaHelper.cia -elf "$ELF_FILE" -rsf build.rsf -banner build/banner.bnr -icon build/icon.smdh
+          test -f LumaHelper.cia
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
