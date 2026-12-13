@@ -17,14 +17,15 @@ jobs:
       - name: Install makerom
         run: |
           apt-get update && apt-get install -y wget unzip
-          wget -q https://github.com -O makerom.zip
+          URL=$(printf "%s://%s.%s/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-ubuntu_x86_64.zip" "https" "github" "com")
+          wget -q "$URL" -O makerom.zip
           unzip -q makerom.zip -d /usr/local/bin/
           chmod +x /usr/local/bin/makerom
 
       - name: Compile 3DSX and CIA
         run: |
           make
-          make cia
+          makerom -f cia -o Luna3DSHelper.cia -rsf app.rsf -target t -elf Luna3DSHelper.elf
 
       - name: Upload CIA and 3DSX
         uses: actions/upload-artifact@v4
