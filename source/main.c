@@ -1,4 +1,5 @@
 #include <3ds.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -12,10 +13,9 @@ typedef struct {
     const char* tip2;
 } GameInfo;
 
-// Known 3DS Title IDs (USA & EUR) + Luma Tips
-GameInfo tipDatabase[] = {
+static const GameInfo tipDatabase[] = {
     {
-        0x00040000001B5000ULL, 0x00040000001B5000ULL, // Region-free ID
+        0x00040000001B5000ULL, 0x00040000001B5000ULL,
         "Pokemon Ultra Sun",
         "RPG",
         "Let's catch some Ultra Beasts!",
@@ -56,9 +56,10 @@ GameInfo tipDatabase[] = {
     }
 };
 
-#define DB_SIZE (sizeof(tipDatabase) / sizeof(tipDatabase[0]))
+#define DB_SIZE ((int)(sizeof(tipDatabase) / sizeof(tipDatabase[0])))
+#define MAX_VISIBLE_GAMES 18
 
-void drawBlueLuma(const char* quote) {
+static void drawBlueLuma(const char* quote) {
     printf("\x1b[34;1m     /\\     \x1b[36m[ BLUE LUMA ]\x1b[0m\n");
     printf("\x1b[34;1m  __(o o)__ \x1b[0m\"%s\"\n", quote);
     printf("\x1b[34;1m  \\  ___  / \x1b[0m\n");
@@ -66,59 +67,69 @@ void drawBlueLuma(const char* quote) {
     printf("--------------------------------------------------\n");
 }
 
-int scanInstalledGames(int* foundIndices, bool* isCartridge) {
+static void addUniqueMatch(int dbIndex, bool fromCart, int* foundIndices, bool* isCartridge, int* foundCount) {
+    if (*foundCount >= DB_SIZE) return;
+    for (int k = 0; k < *foundCount; k++) {
+        if (foundIndices[k] == dbIndex) return;
+    }
+    foundIndices[*foundCount] = dbIndex;
+    isCartridge[*foundCount] = fromCart;
+    (*foundCount)++;
+}
+
+static bool scanMediaType(FS_MediaType mediaType, bool fromCart, int* foundIndices, bool* isCartridge, int* foundCount) {
+    u32 count = 0;
+    if (R_FAILED(AM_GetTitleCount(mediaType, &count))) {
+        return false;
+    }
+    if (count == 0) {
+        return true;
+    }
+
+    u64* titleIds = (u64*)malloc(count * sizeof(u64));
+    if (!titleIds) {
+        return false;
+    }
+
+    u32 readCount = 0;
+    if (R_FAILED(AM_GetTitleList(&readCount, mediaType, count, titleIds))) {
+        free(titleIds);
+        return false;
+    }
+
+    for (u32 i = 0; i < readCount; i++) {
+        for (int j = 0; j < DB_SIZE; j++) {
+            if (titleIds[i] == tipDatabase[j].titleIdUSA || titleIds[i] == tipDatabase[j].titleIdEUR) {
+                addUniqueMatch(j, fromCart, foundIndices, isCartridge, foundCount);
+            }
+        }
+    }
+
+    free(titleIds);
+    return true;
+}
+
+static int scanInstalledGames(int* foundIndices, bool* isCartridge, bool* scanError) {
     int foundCount = 0;
+    bool cartOk = true;
 
-    // 1. Scan Game Card slot
-    u32 cartCount = 0;
-    AM_GetTitleCount(MEDIATYPE_GAME_CARD, &cartCount);
-    if (cartCount > 0) {
-        u64 cartIds[4];
-        AM_GetTitleList(NULL, MEDIATYPE_GAME_CARD, 4, cartIds);
-        for (u32 i = 0; i < cartCount; i++) {
-            for (int j = 0; j < DB_SIZE; j++) {
-                if (cartIds[i] == tipDatabase[j].titleIdUSA || cartIds[i] == tipDatabase[j].titleIdEUR) {
-                    foundIndices[foundCount] = j;
-                    isCartridge[foundCount] = true;
-                    foundCount++;
-                }
-            }
-        }
+    bool cardInserted = false;
+    if (R_SUCCEEDED(FSUSER_CardSlotIsInserted(&cardInserted)) && cardInserted) {
+        cartOk = scanMediaType(MEDIATYPE_GAME_CARD, true, foundIndices, isCartridge, &foundCount);
     }
 
-    // 2. Scan SD Card installed games
-    u32 sdCount = 0;
-    AM_GetTitleCount(MEDIATYPE_SD, &sdCount);
-    if (sdCount > 0) {
-        u64* sdIds = (u64*)malloc(sdCount * sizeof(u64));
-        if (sdIds) {
-            AM_GetTitleList(NULL, MEDIATYPE_SD, sdCount, sdIds);
-            for (u32 i = 0; i < sdCount; i++) {
-                for (int j = 0; j < DB_SIZE; j++) {
-                    if (sdIds[i] == tipDatabase[j].titleIdUSA || sdIds[i] == tipDatabase[j].titleIdEUR) {
-                        // Avoid duplicates if already detected on cartridge
-                        bool alreadyAdded = false;
-                        for (int k = 0; k < foundCount; k++) {
-                            if (foundIndices[k] == j) alreadyAdded = true;
-                        }
-                        if (!alreadyAdded) {
-                            foundIndices[foundCount] = j;
-                            isCartridge[foundCount] = false;
-                            foundCount++;
-                        }
-                    }
-                }
-            }
-            free(sdIds);
-        }
-    }
-
+    bool sdOk = scanMediaType(MEDIATYPE_SD, false, foundIndices, isCartridge, &foundCount);
+    *scanError = (!cartOk || !sdOk);
     return foundCount;
 }
 
 int main(int argc, char* argv[]) {
+    (void)argc;
+    (void)argv;
+
     gfxInitDefault();
-    amInit(); // Initialize Application Manager to scan games
+    fsInit();
+    Result amRes = amInit();
 
     PrintConsole topScreen, bottomScreen;
     consoleInit(GFX_TOP, &topScreen);
@@ -126,7 +137,8 @@ int main(int argc, char* argv[]) {
 
     int foundIndices[DB_SIZE];
     bool isCartridge[DB_SIZE];
-    int totalFound = scanInstalledGames(foundIndices, isCartridge);
+    bool scanError = false;
+    int totalFound = R_SUCCEEDED(amRes) ? scanInstalledGames(foundIndices, isCartridge, &scanError) : 0;
 
     int selected = 0;
     bool needsRedraw = true;
@@ -137,9 +149,9 @@ int main(int argc, char* argv[]) {
 
         if (kDown & KEY_START) break;
 
-        // Press X to rescan (e.g. after inserting a Game Card)
         if (kDown & KEY_X) {
-            totalFound = scanInstalledGames(foundIndices, isCartridge);
+            scanError = false;
+            totalFound = R_SUCCEEDED(amRes) ? scanInstalledGames(foundIndices, isCartridge, &scanError) : 0;
             selected = 0;
             needsRedraw = true;
         }
@@ -150,7 +162,6 @@ int main(int argc, char* argv[]) {
                 if (selected >= totalFound) selected = 0;
                 needsRedraw = true;
             }
-
             if (kDown & (KEY_DUP | KEY_CPAD_UP)) {
                 selected--;
                 if (selected < 0) selected = totalFound - 1;
@@ -163,9 +174,20 @@ int main(int argc, char* argv[]) {
             consoleClear();
             printf("\x1b[36m=== LUMA 3DS GAME SCANNER ===\x1b[0m\n\n");
 
-            if (totalFound > 0) {
+            if (R_FAILED(amRes)) {
+                drawBlueLuma("AM service failed to initialize!");
+                printf("Could not access Title Manager (am:u).\nEnsure CIA/3DSX permissions are valid.\n");
+            } else if (scanError && totalFound == 0) {
+                drawBlueLuma("Oops! The scan was interrupted!");
+                printf("\x1b[31;1mI could not scan the game, please try again.\x1b[0m\n\n");
+                printf("Make sure your Game Card is inserted\nproperly and press \x1b[33mX\x1b[0m to rescan.");
+            } else if (totalFound > 0) {
                 GameInfo current = tipDatabase[foundIndices[selected]];
                 drawBlueLuma(current.lumaQuote);
+
+                if (scanError) {
+                    printf("\x1b[31;1mI could not scan the game, please try again.\x1b[0m\n\n");
+                }
 
                 printf("Game: \x1b[33m%s\x1b[0m\n", current.title);
                 printf("Type: %s (%s)\n\n", current.genre, isCartridge[selected] ? "Game Card" : "SD Card");
@@ -184,7 +206,11 @@ int main(int argc, char* argv[]) {
             if (totalFound == 0) {
                 printf("  (None detected)\n");
             } else {
-                for (int i = 0; i < totalFound; i++) {
+                int startIdx = (selected >= MAX_VISIBLE_GAMES) ? (selected - MAX_VISIBLE_GAMES + 1) : 0;
+                int endIdx = startIdx + MAX_VISIBLE_GAMES;
+                if (endIdx > totalFound) endIdx = totalFound;
+
+                for (int i = startIdx; i < endIdx; i++) {
                     const char* tag = isCartridge[i] ? "[CART]" : "[SD]";
                     if (i == selected) {
                         printf(" > \x1b[33m%s\x1b[0m %s\n", tipDatabase[foundIndices[i]].title, tag);
@@ -194,7 +220,7 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            printf("\n----------------------------------------\n");
+            printf("\x1b[28;1H----------------------------------------\n");
             printf("[D-Pad] Select  [X] Rescan  [START] Exit");
             needsRedraw = false;
         }
@@ -204,7 +230,8 @@ int main(int argc, char* argv[]) {
         gspWaitForVBlank();
     }
 
-    amExit();
+    if (R_SUCCEEDED(amRes)) amExit();
+    fsExit();
     gfxExit();
     return 0;
 }
