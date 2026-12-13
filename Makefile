@@ -18,7 +18,7 @@ LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
 LIBS	:= -lctru -lm
 
-LIBDIRS	:= $(CTRULIB)
+LIBDIRS	:= $(DEVKITPRO)/libctru
 
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 
