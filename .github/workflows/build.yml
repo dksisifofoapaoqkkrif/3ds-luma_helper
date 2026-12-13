@@ -15,16 +15,17 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install makerom
-        run: |
-          apt-get update && apt-get install -y wget unzip
-          URL=$(printf "%s://%s.%s/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-ubuntu_x86_64.zip" "https" "github" "com")
-          wget -q "$URL" -O makerom.zip
-          unzip -q makerom.zip -d /usr/local/bin/
-          chmod +x /usr/local/bin/makerom
+        run: dkp-pacman -Syu --noconfirm 3ds-makerom
 
       - name: Compile 3DSX and CIA
         run: |
-          make
+          /opt/devkitpro/devkitARM/bin/arm-none-eabi-gcc -g -Wall -O2 \
+            -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft \
+            -D__3DS__ -I/opt/devkitpro/libctru/include \
+            -L/opt/devkitpro/libctru/lib -specs=3dsx.specs \
+            source/main.c -lctru -lm -o Luna3DSHelper.elf
+
+          /opt/devkitpro/tools/bin/3dsxtool Luna3DSHelper.elf Luna3DSHelper.3dsx
           makerom -f cia -o Luna3DSHelper.cia -rsf app.rsf -target t -elf Luna3DSHelper.elf
 
       - name: Upload CIA and 3DSX
