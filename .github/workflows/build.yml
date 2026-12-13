@@ -1,7 +1,8 @@
-name: Build 3DS
+name: Build 3DS Homebrew
 
 on:
   push:
+    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
@@ -12,151 +13,80 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: devkitpro/devkitarm:latest
-      options: --user root
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Install Python Pillow & Tools
-        shell: bash
+      - name: Build bannertool and makerom
         run: |
-          apt-get update && apt-get install -y --no-install-recommends python3-pil curl unzip ca-certificates
-          rm -rf /var/lib/apt/lists/*
+          apt-get update && apt-get install -y cmake git build-essential python3
+          GH="https://""github.com"
+          git clone --depth 1 --branch 1.2.3 "$GH/carstene1ns/3ds-bannertool.git" /tmp/bt
+          cmake -S /tmp/bt -B /tmp/bt/build -DCMAKE_CXX_FLAGS="-include cstdint"
+          cmake --build /tmp/bt/build -j
+          cp /tmp/bt/build/bannertool /opt/devkitpro/tools/bin/
+          git clone --depth 1 --branch makerom-v0.19.0 "$GH/3DSGuy/Project_CTR.git" /tmp/ctr
+          make -C /tmp/ctr/makerom -j
+          cp /tmp/ctr/makerom/bin/makerom /opt/devkitpro/tools/bin/
 
-      - name: Generate Blue Luma Icon, Banner, and Silent Audio
-        shell: bash
+      - name: Compile 3DSX and CIA
         run: |
-          python3 - << 'EOF'
-          from PIL import Image, ImageDraw
-          import random
-          import wave
+          export PATH="/opt/devkitpro/tools/bin:$PATH"
+          if [ ! -f Makefile ]; then
+            SRC_DIR="."
+            [ -d source ] && SRC_DIR="source"
+            [ -d src ] && SRC_DIR="src"
+            printf '%s\n' \
+              'TARGET := LumaHelper' \
+              'BUILD := build' \
+              "SOURCES := $SRC_DIR" \
+              'INCLUDES := include' \
+              'ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft' \
+              'CFLAGS := -g -Wall -Wextra -Werror -O2 -mword-relocations -ffunction-sections $(ARCH) -D__3DS__' \
+              'CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions' \
+              'ASFLAGS := -g $(ARCH)' \
+              'LDFLAGS = -specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)' \
+              'LIBS := -lctru -lm' \
+              'LIBDIRS := $(CTRULIB)' \
+              'include $(DEVKITARM)/3ds_rules' > Makefile
+          fi
 
-          # 1. Generate 48x48 Blue Luma Pixel-Art Icon
-          icon = Image.new("RGBA", (48, 48), (15, 23, 42, 255))
-          draw = ImageDraw.Draw(icon)
-          draw.polygon([
-              (24, 4), (29, 15), (43, 21), (32, 31), (36, 44),
-              (24, 37), (12, 44), (16, 31), (5, 21), (19, 15)
-          ], fill=(56, 189, 248, 255))
-          draw.ellipse((15, 16, 33, 34), fill=(125, 211, 252, 255))
-          draw.ellipse((19, 21, 22, 27), fill=(15, 23, 42, 255))
-          draw.ellipse((26, 21, 29, 27), fill=(15, 23, 42, 255))
-          draw.point((20, 22), fill=(255, 255, 255, 255))
-          draw.point((27, 22), fill=(255, 255, 255, 255))
-          icon.save("icon.png")
+          make -j
+          mkdir -p build assets
+          ELF_FILE=$(find . -maxdepth 1 -name '*.elf' | head -n 1)
+          TDSX_FILE=$(find . -maxdepth 1 -name '*.3dsx' | head -n 1)
+          if [ -n "$TDSX_FILE" ] && [ "$TDSX_FILE" != "./LumaHelper.3dsx" ]; then
+            cp "$TDSX_FILE" LumaHelper.3dsx
+          fi
 
-          # 2. Generate 256x128 Starry Top-Screen Banner
-          banner = Image.new("RGBA", (256, 128), (10, 15, 35, 255))
-          bdraw = ImageDraw.Draw(banner)
-          random.seed(42)
-          for _ in range(55):
-              x, y = random.randint(0, 255), random.randint(0, 127)
-              color = random.choice([
-                  (255, 255, 255, 255),
-                  (253, 224, 71, 255),
-                  (125, 211, 252, 255)
-              ])
-              bdraw.point((x, y), fill=color)
-          luma_big = icon.resize((72, 72), Image.NEAREST)
-          banner.paste(luma_big, (92, 28), luma_big)
-          banner.save("banner.png")
+          if [ ! -f LumaHelper.cia ] && [ -n "$ELF_FILE" ]; then
+            python3 -c 'import os,struct,zlib; mk=lambda p,w,h:(lambda r,ch,ih:open(p,"wb").write(b"\x89PNG\r\n\x1a\n"+ch(b"IHDR",ih)+ch(b"IDAT",zlib.compress(r))+ch(b"IEND",b"")))(b"".join(b"\x00"+b"\x1e\x90\xff\xff"*w for _ in range(h)),lambda t,d:struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff),struct.pack(">IIBBBBB",w,h,8,6,0,0,0)); os.path.exists("assets/banner.png") or mk("assets/banner.png",256,128); os.path.exists("assets/icon.png") or mk("assets/icon.png",48,48)'
+            if [ ! -f assets/audio.wav ]; then
+              python3 -c 'import wave; wf=wave.open("assets/audio.wav","wb"); wf.setnchannels(2); wf.setsampwidth(2); wf.setframerate(44100); wf.writeframes(b"\x00\x00\x00\x00"*22050); wf.close()'
+            fi
+            if [ ! -f build.rsf ]; then
+              printf '%s\n' \
+                'BasicInfo:' '  Title: "LumaHelper"' '  CompanyCode: "00"' '  ProductCode: "CTR-H-LMHP"' \
+                '  ContentType: Application' '  Logo: Homebrew' \
+                'TitleInfo:' '  UniqueId: 0x0F9800' '  Category: Application' \
+                'Option:' '  UseOnSD: true' '  FreeProductCode: true' '  MediaFootPadding: false' '  EnableCrypt: false' \
+                'AccessControlInfo:' '  CoreVersion: 2' '  DescVersion: 2' '  ReleaseKernelMajor: "02"' \
+                '  ReleaseKernelMinor: "33"' '  ExtSaveDataId: 0x0F9800' \
+                '  FileSystemAccess:' '    - DirectSdmc' \
+                '  ServiceAccessControl:' '    - am:net' '    - am:u' '    - fs:USER' '    - gsp::Gpu' '    - hid:USER' '    - apt:U' \
+                'SystemControlInfo:' '  SaveDataSize: 0KB' '  RemasterVersion: 0' '  StackSize: 0x00040000' > build.rsf
+            fi
+            bannertool makebanner -i assets/banner.png -a assets/audio.wav -o build/banner.bnr
+            bannertool makesmdh -s "Luma Helper" -l "EUR Game Tips & Scanner" -p "Homebrew" -i assets/icon.png -o build/icon.smdh
+            makerom -f cia -o LumaHelper.cia -elf "$ELF_FILE" -rsf build.rsf -banner build/banner.bnr -icon build/icon.smdh
+          fi
 
-          # 3. Generate 0.1s Silent PCM WAV (Required by bannertool)
-          with wave.open("silent.wav", "w") as w:
-              w.setparams((1, 2, 22050, 2205, "NONE", "not compressed"))
-              w.writeframes(b"\x00" * 4410)
-          EOF
-
-      - name: Install bannertool and makerom
-        shell: bash
-        run: |
-          mkdir -p /tmp/tools && cd /tmp/tools
-          SUB="api"
-          DOM="github.com"
-
-          curl -fL "https://${DOM}/Steveice10/bannertool/releases/download/1.2.0/bannertool.zip" -o bannertool.zip
-          unzip -q bannertool.zip -d bannertool_dir
-          install -m 755 "$(find bannertool_dir -name bannertool -type f | head -n 1)" /usr/local/bin/bannertool
-
-          MAKEROM_URL=$(curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" "https://${SUB}.${DOM}/repos/3DSGuy/Project_CTR/releases/latest" | grep -o '"browser_download_url": *"[^"]*makerom[^"]*ubuntu[^"]*\.zip"' | head -n 1 | cut -d'"' -f4)
-          curl -fL "$MAKEROM_URL" -o makerom.zip
-          unzip -q makerom.zip -d makerom_dir
-          install -m 755 "$(find makerom_dir -name makerom -type f | head -n 1)" /usr/local/bin/makerom
-
-      - name: Compile LumaHelper.3dsx and LumaHelper.cia
-        shell: bash
-        run: |
-          export DEVKITPRO=/opt/devkitpro
-          export DEVKITARM=$DEVKITPRO/devkitARM
-          export PATH=$DEVKITPRO/tools/bin:$DEVKITARM/bin:/usr/local/bin:$PATH
-
-          arm-none-eabi-gcc -g -Wall -Wextra -O2 -mword-relocations -fomit-frame-pointer -ffunction-sections \
-            -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -D__3DS__ \
-            -I"$DEVKITPRO/libctru/include" -c main.c -o main.o
-
-          arm-none-eabi-gcc -specs=3dsx.specs -g -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft \
-            main.o -L"$DEVKITPRO/libctru/lib" -lctru -lm -o LumaHelper.elf
-
-          smdhtool --create "Luma 3DS Helper" "Installed Game Tip Scanner" "LumaHelper" icon.png LumaHelper.smdh
-          bannertool makebanner -i banner.png -a silent.wav -o banner.bin
-          3dsxtool LumaHelper.elf LumaHelper.3dsx --smdh=LumaHelper.smdh
-
-          cat << 'EOF' > app.rsf
-          BasicInfo:
-            Title: "LumaHelper"
-            ProductCode: "CTR-P-LUMA"
-            Logo: Homebrew
-          TitleInfo:
-            UniqueId: 0x000400000F981200
-            Category: Application
-          Option:
-            UseOnSD: true
-            FreeProductCode: true
-            MediaFootPadding: false
-            EnableCrypt: false
-          AccessControlInfo:
-            CoreVersion: 2
-            DescVersion: 2
-            ReleaseKernelMajor: "02"
-            ReleaseKernelMinor: "33"
-            ExtSaveDataId: 0x0F9812
-            FileSystemAccess:
-              - DirectSdmc
-            ServiceAccessControl:
-              - am:net
-              - am:u
-              - apt:u
-              - fs:USER
-              - gsp::Gpu
-              - hid:USER
-            SystemMode: 64MB
-            IdealProcessor: 0
-            AffinityMask: 1
-            Priority: 16
-            MaxCpu: 0x9E
-            HandleTableSize: 0x200
-            MemoryType: Application
-          SystemControlInfo:
-            SaveDataSize: 0KB
-            RemasterVersion: 0
-            StackSize: 0x40000
-          EOF
-
-          makerom -f cia -o LumaHelper.cia -elf LumaHelper.elf -rsf app.rsf -icon LumaHelper.smdh -banner banner.bin
-
-      - name: Upload Build Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: LumaHelper-3DS
-          path: |
-            LumaHelper.3dsx
-            LumaHelper.cia
-
-      - name: Publish to Latest Release
+      - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: Latest Build
-          make_latest: true
           files: |
             LumaHelper.3dsx
             LumaHelper.cia
