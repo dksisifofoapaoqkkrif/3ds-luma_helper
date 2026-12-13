@@ -136,7 +136,7 @@ int main(int argc, char **argv) {
     gfxSetDoubleBuffering(GFX_TOP, false);
     gfxSetDoubleBuffering(GFX_BOTTOM, false);
     Result amRes = amInit();
-    APT_HookCookie hookCookie = {0};
+    aptHookCookie hookCookie = {0};
     aptHook(&hookCookie, aptEventHook, NULL);
     PrintConsole topScreen, bottomScreen;
     consoleInit(GFX_TOP, &topScreen);
