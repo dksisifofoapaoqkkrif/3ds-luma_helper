@@ -1,3 +1,5 @@
+.RECIPEPREFIX := >
+
 TARGET		:=	Luna3DSHelper
 BUILD		:=	build
 SOURCES		:=	source
@@ -38,22 +40,22 @@ export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
 					-I$(CURDIR)/$(BUILD)
 export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
-.PHONY: $(BUILD) clean all cia
+.PHONY: $(BUILD) clean all
 
 all: $(BUILD)
 
 $(BUILD):
-	@[ -d $@ ] || mkdir -p $@
-	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
-
-cia: $(BUILD)
-	@makerom -f cia -o $(OUTPUT).cia -rsf $(TOPDIR)/app.rsf -target t -exefslogo -elf $(OUTPUT).elf
+> @[ -d $@ ] || mkdir -p $@
+> @$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
 clean:
-	@echo clean ...
-	@rm -fr $(BUILD) $(OUTPUT).3dsx $(OUTPUT).smdh $(OUTPUT).elf $(OUTPUT).cia
+> @echo clean ...
+> @rm -fr $(BUILD) $(OUTPUT).3dsx $(OUTPUT).smdh $(OUTPUT).elf $(OUTPUT).cia
 
 else
+
+.RECIPEPREFIX :=
+include $(DEVKITARM)/3ds_rules
 
 DEPENDS	:=	$(OFILES:.o=.d)
 
