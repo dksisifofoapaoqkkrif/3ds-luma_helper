@@ -31,7 +31,7 @@ jobs:
           make -C /tmp/ctr/makerom -j
           cp /tmp/ctr/makerom/bin/makerom /opt/devkitpro/tools/bin/
 
-      - name: Compile 3DSX and CIA
+      - name: Compile CIA
         run: |
           export PATH="/opt/devkitpro/tools/bin:$PATH"
           if [ ! -f Makefile ]; then
@@ -56,10 +56,6 @@ jobs:
           make -j
           mkdir -p build assets
           ELF_FILE=$(find . -maxdepth 1 -name '*.elf' | head -n 1)
-          TDSX_FILE=$(find . -maxdepth 1 -name '*.3dsx' | head -n 1)
-          if [ -n "$TDSX_FILE" ] && [ "$TDSX_FILE" != "./LumaHelper.3dsx" ]; then
-            cp "$TDSX_FILE" LumaHelper.3dsx
-          fi
 
           if [ ! -f LumaHelper.cia ] && [ -n "$ELF_FILE" ]; then
             python3 -c 'import os,struct,zlib; mk=lambda p,w,h:(lambda r,ch,ih:open(p,"wb").write(b"\x89PNG\r\n\x1a\n"+ch(b"IHDR",ih)+ch(b"IDAT",zlib.compress(r))+ch(b"IEND",b"")))(b"".join(b"\x00"+b"\x1e\x90\xff\xff"*w for _ in range(h)),lambda t,d:struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff),struct.pack(">IIBBBBB",w,h,8,6,0,0,0)); os.path.exists("assets/banner.png") or mk("assets/banner.png",256,128); os.path.exists("assets/icon.png") or mk("assets/icon.png",48,48)'
@@ -88,6 +84,4 @@ jobs:
         with:
           tag_name: latest
           name: Latest Build
-          files: |
-            LumaHelper.3dsx
-            LumaHelper.cia
+          files: LumaHelper.cia
