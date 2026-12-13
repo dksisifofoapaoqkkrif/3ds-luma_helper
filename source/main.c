@@ -27,12 +27,6 @@ static const GameTip tipDatabase[TIP_DB_COUNT] = {
 
 static DetectedGame detected[MAX_DETECTED];
 static int detectedCount = 0, selectedIdx = 0;
-static volatile bool wokeFromSleep = false;
-
-static void aptEventHook(APT_HookType hook, void *param) {
-    (void)param;
-    if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP) wokeFromSleep = true;
-}
 
 static int findTipIndex(u64 tid) {
     for (int i = 0; i < TIP_DB_COUNT; i++) if (tipDatabase[i].titleId == tid) return i;
@@ -136,8 +130,6 @@ int main(int argc, char **argv) {
     gfxSetDoubleBuffering(GFX_TOP, false);
     gfxSetDoubleBuffering(GFX_BOTTOM, false);
     Result amRes = amInit();
-    aptHookCookie hookCookie = {0};
-    aptHook(&hookCookie, aptEventHook, NULL);
     PrintConsole topScreen, bottomScreen;
     consoleInit(GFX_TOP, &topScreen);
     consoleInit(GFX_BOTTOM, &bottomScreen);
@@ -153,12 +145,6 @@ int main(int argc, char **argv) {
         u32 kDown = hidKeysDown(), kRepeat = hidKeysDownRepeat();
         if (kDown & KEY_START) break;
         bool needsRedraw = false;
-        if (wokeFromSleep) {
-            wokeFromSleep = false;
-            FSUSER_CardSlotIsInserted(&lastCardState);
-            scanGames();
-            needsRedraw = true;
-        }
         if (detectedCount > 0) {
             if (kRepeat & KEY_DOWN) { selectedIdx = (selectedIdx + 1) % detectedCount; needsRedraw = true; }
             else if (kRepeat & KEY_UP) { selectedIdx = (selectedIdx - 1 + detectedCount) % detectedCount; needsRedraw = true; }
@@ -185,7 +171,6 @@ int main(int argc, char **argv) {
         gfxFlushBuffers();
         gspWaitForVBlank();
     }
-    aptUnhook(&hookCookie);
     if (R_SUCCEEDED(amRes)) amExit();
     gfxExit();
     osSetSpeedupEnable(false);
