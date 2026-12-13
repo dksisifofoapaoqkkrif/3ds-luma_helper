@@ -16,9 +16,8 @@ jobs:
 
       - name: Install makerom
         run: |
-          apt-get update && apt-get install -y wget unzip curl jq
-          URL=$(curl -s https://github.com | jq -r '[.[] | select(.tag_name | startswith("makerom-"))][0].assets[] | select(.name | endswith("ubuntu_x86_64.zip")).browser_download_url')
-          wget -q "$URL" -O makerom.zip
+          apt-get update && apt-get install -y wget unzip
+          wget -q https://github.com -O makerom.zip
           unzip -q makerom.zip -d /usr/local/bin/
           chmod +x /usr/local/bin/makerom
 
