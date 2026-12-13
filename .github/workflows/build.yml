@@ -65,7 +65,7 @@ jobs:
             'AccessControlInfo:' '  CoreVersion: 2' '  DescVersion: 2' '  ReleaseKernelMajor: "02"' \
             '  ReleaseKernelMinor: "33"' '  ExtSaveDataId: 0x0F9800' \
             '  IdealProcessor: 0' '  AffinityMask: 1' '  Priority: 48' '  MaxCpu: 0' \
-            '  SystemMode: 0' '  SystemModeExt: 0' '  CpuSpeed: 0' '  EnableL2Cache: false' \
+            '  SystemMode: 64MB' '  SystemModeExt: Legacy' '  CpuSpeed: 268MHz' '  EnableL2Cache: false' \
             '  MemoryType: Application' '  SystemCallAccess:' '    ControlMemory: 1' '    QueryMemory: 2' \
             '    ExitProcess: 3' '    CreateThread: 8' '    ExitThread: 9' '    SleepThread: 10' \
             '    CreateMutex: 19' '    ReleaseMutex: 20' '    CreateSemaphore: 21' '    ReleaseSemaphore: 22' \
@@ -90,3 +90,4 @@ jobs:
           tag_name: latest
           name: Latest Build
           files: LumaHelper.cia
+
