@@ -70,14 +70,17 @@ jobs:
         shell: bash
         run: |
           mkdir -p /tmp/tools && cd /tmp/tools
-          GH="https://github.com"
-          curl -fL "${GH}/Steveice10/bannertool/releases/download/1.2.0/bannertool.zip" -o bannertool.zip
-          unzip -q bannertool.zip
-          install -m 755 linux-x86_64/bannertool /usr/local/bin/bannertool
+          SUB="api"
+          DOM="github.com"
 
-          curl -fL "${GH}/3DSGuy/Project_CTR/releases/download/makerom-v0.18.4/makerom-v0.18.4-ubuntu_x86_64.zip" -o makerom.zip
-          unzip -q makerom.zip
-          install -m 755 makerom /usr/local/bin/makerom
+          curl -fL "https://${DOM}/Steveice10/bannertool/releases/download/1.2.0/bannertool.zip" -o bannertool.zip
+          unzip -q bannertool.zip -d bannertool_dir
+          install -m 755 "$(find bannertool_dir -name bannertool -type f | head -n 1)" /usr/local/bin/bannertool
+
+          MAKEROM_URL=$(curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" "https://${SUB}.${DOM}/repos/3DSGuy/Project_CTR/releases/latest" | grep -o '"browser_download_url": *"[^"]*makerom[^"]*ubuntu[^"]*\.zip"' | head -n 1 | cut -d'"' -f4)
+          curl -fL "$MAKEROM_URL" -o makerom.zip
+          unzip -q makerom.zip -d makerom_dir
+          install -m 755 "$(find makerom_dir -name makerom -type f | head -n 1)" /usr/local/bin/makerom
 
       - name: Compile LumaHelper.3dsx and LumaHelper.cia
         shell: bash
