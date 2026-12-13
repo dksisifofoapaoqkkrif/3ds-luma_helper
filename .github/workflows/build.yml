@@ -10,139 +10,150 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    container: devkitpro/devkitarm:latest
+    container:
+      image: devkitpro/devkitarm:latest
+      options: --user root
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build 3DSX and CIA with Custom Logo
+      - name: Install Python Pillow & Tools
+        shell: bash
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends python3-pil curl unzip ca-certificates
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Generate Blue Luma Icon, Banner, and Silent Audio
+        shell: bash
+        run: |
+          python3 - << 'EOF'
+          from PIL import Image, ImageDraw
+          import random
+          import wave
+
+          # 1. Generate 48x48 Blue Luma Pixel-Art Icon
+          icon = Image.new("RGBA", (48, 48), (15, 23, 42, 255))
+          draw = ImageDraw.Draw(icon)
+          draw.polygon([
+              (24, 4), (29, 15), (43, 21), (32, 31), (36, 44),
+              (24, 37), (12, 44), (16, 31), (5, 21), (19, 15)
+          ], fill=(56, 189, 248, 255))
+          draw.ellipse((15, 16, 33, 34), fill=(125, 211, 252, 255))
+          draw.ellipse((19, 21, 22, 27), fill=(15, 23, 42, 255))
+          draw.ellipse((26, 21, 29, 27), fill=(15, 23, 42, 255))
+          draw.point((20, 22), fill=(255, 255, 255, 255))
+          draw.point((27, 22), fill=(255, 255, 255, 255))
+          icon.save("icon.png")
+
+          # 2. Generate 256x128 Starry Top-Screen Banner
+          banner = Image.new("RGBA", (256, 128), (10, 15, 35, 255))
+          bdraw = ImageDraw.Draw(banner)
+          random.seed(42)
+          for _ in range(55):
+              x, y = random.randint(0, 255), random.randint(0, 127)
+              color = random.choice([
+                  (255, 255, 255, 255),
+                  (253, 224, 71, 255),
+                  (125, 211, 252, 255)
+              ])
+              bdraw.point((x, y), fill=color)
+          luma_big = icon.resize((72, 72), Image.NEAREST)
+          banner.paste(luma_big, (92, 28), luma_big)
+          banner.save("banner.png")
+
+          # 3. Generate 0.1s Silent PCM WAV (Required by bannertool)
+          with wave.open("silent.wav", "w") as w:
+              w.setparams((1, 2, 22050, 2205, "NONE", "not compressed"))
+              w.writeframes(b"\x00" * 4410)
+          EOF
+
+      - name: Install bannertool and makerom
+        shell: bash
+        run: |
+          mkdir -p /tmp/tools && cd /tmp/tools
+          GH="https://github.com"
+          curl -fL "${GH}/Steveice10/bannertool/releases/download/1.2.0/bannertool.zip" -o bannertool.zip
+          unzip -q bannertool.zip
+          install -m 755 linux-x86_64/bannertool /usr/local/bin/bannertool
+
+          curl -fL "${GH}/3DSGuy/Project_CTR/releases/download/makerom-v0.18.4/makerom-v0.18.4-ubuntu_x86_64.zip" -o makerom.zip
+          unzip -q makerom.zip
+          install -m 755 makerom /usr/local/bin/makerom
+
+      - name: Compile LumaHelper.3dsx and LumaHelper.cia
         shell: bash
         run: |
           export DEVKITPRO=/opt/devkitpro
-          export DEVKITARM=/opt/devkitpro/devkitARM
-          export PATH=$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH
+          export DEVKITARM=$DEVKITPRO/devkitARM
+          export PATH=$DEVKITPRO/tools/bin:$DEVKITARM/bin:/usr/local/bin:$PATH
 
-          # 1. Install Pillow, curl, and unzip
-          apt-get update && apt-get install -y python3-pil curl unzip
+          arm-none-eabi-gcc -g -Wall -Wextra -O2 -mword-relocations -fomit-frame-pointer -ffunction-sections \
+            -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -D__3DS__ \
+            -I"$DEVKITPRO/libctru/include" -c main.c -o main.o
 
-          # 2. Download makerom & bannertool (full release paths)
-          curl -fL "https://github.com" -o makerom.zip
-          unzip -o makerom.zip -d /usr/local/bin/
-          chmod +x /usr/local/bin/makerom
+          arm-none-eabi-gcc -specs=3dsx.specs -g -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft \
+            main.o -L"$DEVKITPRO/libctru/lib" -lctru -lm -o LumaHelper.elf
 
-          curl -fL "https://github.com" -o bannertool.zip
-          unzip -o bannertool.zip
-          cp linux-x86_64/bannertool /usr/local/bin/
-          chmod +x /usr/local/bin/bannertool
-
-          # 3. Generate custom 48x48 icon, 256x128 banner, and silent WAV
-          python3 - << 'PYEOF'
-          import wave
-          from PIL import Image, ImageDraw
-
-          # 48x48 Icon
-          img = Image.new("RGBA", (48, 48), (15, 25, 55, 255))
-          d = ImageDraw.Draw(img)
-          d.rectangle([1, 1, 46, 46], outline=(0, 220, 255, 255), width=2)
-          body = [(24, 6), (29, 17), (41, 19), (32, 27), (35, 39), (24, 33), (13, 39), (16, 27), (7, 19), (19, 17)]
-          d.polygon(body, fill=(65, 165, 255, 255), outline=(180, 235, 255, 255))
-          d.polygon([(24, 3), (27, 9), (21, 9)], fill=(120, 210, 255, 255))
-          d.ellipse([18, 20, 21, 26], fill=(10, 15, 35, 255))
-          d.ellipse([27, 20, 30, 26], fill=(10, 15, 35, 255))
-          d.point((19, 21), fill=(255, 255, 255, 255))
-          d.point((28, 21), fill=(255, 255, 255, 255))
-          img.save("icon.png")
-
-          # 256x128 Top-Screen Banner
-          banner = Image.new("RGBA", (256, 128), (10, 18, 42, 255))
-          bd = ImageDraw.Draw(banner)
-          bd.rectangle([3, 3, 252, 124], outline=(0, 220, 255, 255), width=2)
-          for sx, sy in [(30, 25), (220, 30), (50, 100), (200, 95), (185, 22), (70, 35)]:
-              bd.ellipse([sx, sy, sx+3, sy+3], fill=(180, 240, 255, 255))
-          b_body = [(128, 16), (141, 45), (173, 50), (149, 71), (156, 103), (128, 87), (100, 103), (107, 71), (83, 50), (115, 45)]
-          bd.polygon(b_body, fill=(65, 165, 255, 255), outline=(180, 235, 255, 255))
-          bd.polygon([(128, 8), (136, 24), (120, 24)], fill=(120, 210, 255, 255))
-          bd.ellipse([113, 53, 120, 68], fill=(10, 15, 35, 255))
-          bd.ellipse([136, 53, 143, 68], fill=(10, 15, 35, 255))
-          bd.ellipse([115, 55, 118, 59], fill=(255, 255, 255, 255))
-          bd.ellipse([138, 55, 141, 59], fill=(255, 255, 255, 255))
-          banner.save("banner.png")
-
-          # Silent 0.1s WAV audio for bannertool
-          with wave.open("silent.wav", "w") as w:
-              w.setnchannels(1)
-              w.setsampwidth(2)
-              w.setframerate(22050)
-              w.writeframes(b"\x00\x00" * 2205)
-          PYEOF
-
-          # 4. Build SMDH icon & 3D banner
-          smdhtool --create "Luma 3DS Helper" "Game Scanner & Tips" "Blue Luma" icon.png LumaHelper.smdh
+          smdhtool --create "Luma 3DS Helper" "Installed Game Tip Scanner" "LumaHelper" icon.png LumaHelper.smdh
           bannertool makebanner -i banner.png -a silent.wav -o banner.bin
-
-          # 5. Compile C code into .elf and .3dsx
-          C_FILE=$(find . -maxdepth 3 -iname "*.c" | head -n 1)
-          echo "Compiling: $C_FILE"
-          arm-none-eabi-gcc "$C_FILE" -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -D__3DS__ -I$DEVKITPRO/libctru/include -L$DEVKITPRO/libctru/lib -specs=3dsx.specs -lctru -lm -o LumaHelper.elf
           3dsxtool LumaHelper.elf LumaHelper.3dsx --smdh=LumaHelper.smdh
 
-          # 6. Create RSF config and package .cia
-          cat << 'RSFEOF' > cia.rsf
+          cat << 'EOF' > app.rsf
           BasicInfo:
-            Title                   : LumaHelper
-            CompanyCode             : 00
-            ProductCode             : CTR-P-LUMA
-            ContentType             : Application
-            Logo                    : Homebrew
+            Title: "LumaHelper"
+            ProductCode: "CTR-P-LUMA"
+            Logo: Homebrew
           TitleInfo:
-            UniqueId                : 0xF8A12
-            Category                : Application
+            UniqueId: 0x000400000F981200
+            Category: Application
           Option:
-            UseOnSD                 : true
-            FreeProductCode         : true
-            MediaFootPadding        : false
-            EnableCrypt             : false
-            EnableCompress          : true
+            UseOnSD: true
+            FreeProductCode: true
+            MediaFootPadding: false
+            EnableCrypt: false
           AccessControlInfo:
-            CoreVersion             : 2
-            DescVersion             : 2
-            ReleaseKernelMajor      : "02"
-            ReleaseKernelMinor      : "33"
-            ExtSaveDataId           : 0xF8A12
-            SystemSaveDataIds       : 0
-            OtherUserSaveDataIds    : 0
-            AccessibleSaveDataIds   : 0
-            FSVersion               : 2
-            HandleTableSize         : 512
+            CoreVersion: 2
+            DescVersion: 2
+            ReleaseKernelMajor: "02"
+            ReleaseKernelMinor: "33"
+            ExtSaveDataId: 0x0F9812
+            FileSystemAccess:
+              - DirectSdmc
             ServiceAccessControl:
-              - APT:U
               - am:net
-              - cfg:u
+              - am:u
+              - apt:u
               - fs:USER
               - gsp::Gpu
               - hid:USER
-              - ndm:u
-              - ptm:u
+            SystemMode: 64MB
+            IdealProcessor: 0
+            AffinityMask: 1
+            Priority: 16
+            MaxCpu: 0x9E
+            HandleTableSize: 0x200
+            MemoryType: Application
           SystemControlInfo:
-            SaveDataSize            : 0KB
-            RemasterVersion         : 0
-            StackSize               : 0x40000
-            JumpId                  : 0x000400000F8A1200L
-          RSFEOF
+            SaveDataSize: 0KB
+            RemasterVersion: 0
+            StackSize: 0x40000
+          EOF
 
-          makerom -f cia -o LumaHelper.cia -elf LumaHelper.elf -rsf cia.rsf -icon LumaHelper.smdh -banner banner.bin
+          makerom -f cia -o LumaHelper.cia -elf LumaHelper.elf -rsf app.rsf -icon LumaHelper.smdh -banner banner.bin
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
         with:
-          name: LumaHelper-3DS-Complete
+          name: LumaHelper-3DS
           path: |
             LumaHelper.3dsx
             LumaHelper.cia
 
-      - name: Publish Release for iSH / Direct Download
+      - name: Publish to Latest Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: LumaHelper Latest Build
+          name: Latest Build
+          make_latest: true
           files: |
             LumaHelper.3dsx
             LumaHelper.cia
