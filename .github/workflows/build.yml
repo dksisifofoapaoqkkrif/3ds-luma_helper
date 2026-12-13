@@ -1,8 +1,8 @@
-name: Build Luna 3DS Helper CIA
+name: Build 3DS Homebrew
 
 on:
   push:
-    branches: [ main ]
+    branches: [ "main" ]
   workflow_dispatch:
 
 jobs:
@@ -10,29 +10,16 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: devkitpro/devkitarm:latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install makerom
-        run: dkp-pacman -Syu --noconfirm 3ds-makerom
+      - name: Compile 3DSX
+        run: make
 
-      - name: Compile 3DSX and CIA
-        run: |
-          /opt/devkitpro/devkitARM/bin/arm-none-eabi-gcc -g -Wall -O2 \
-            -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft \
-            -D__3DS__ -I/opt/devkitpro/libctru/include \
-            -L/opt/devkitpro/libctru/lib -specs=3dsx.specs \
-            source/main.c -lctru -lm -o Luna3DSHelper.elf
-
-          /opt/devkitpro/tools/bin/3dsxtool Luna3DSHelper.elf Luna3DSHelper.3dsx
-          MAKEROM=$(which makerom || find /opt/devkitpro /usr -name makerom 2>/dev/null | head -n 1)
-          "$MAKEROM" -f cia -o Luna3DSHelper.cia -rsf app.rsf -target t -elf Luna3DSHelper.elf
-
-      - name: Upload CIA and 3DSX
+      - name: Upload 3DSX artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Luna3DSHelper-Build
-          path: |
-            Luna3DSHelper.cia
-            Luna3DSHelper.3dsx
+          name: LumaHelper-3DS
+          path: "*.3dsx"
