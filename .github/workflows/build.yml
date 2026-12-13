@@ -1,6 +1,11 @@
 name: Build 3DS
 
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -8,17 +13,136 @@ jobs:
     container: devkitpro/devkitarm:latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build 3DSX
+
+      - name: Build 3DSX and CIA with Custom Logo
         shell: bash
         run: |
           export DEVKITPRO=/opt/devkitpro
           export DEVKITARM=/opt/devkitpro/devkitARM
           export PATH=$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH
-          MAIN_FILE=$(find . -name "main.c" | head -n 1)
-          echo "Compiling: $MAIN_FILE"
-          arm-none-eabi-gcc "$MAIN_FILE" -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -D__3DS__ -I$DEVKITPRO/libctru/include -L$DEVKITPRO/libctru/lib -specs=3dsx.specs -lctru -lm -o LumaHelper.elf
-          3dsxtool LumaHelper.elf LumaHelper.3dsx
+
+          # 1. Install Pillow, curl, and unzip
+          apt-get update && apt-get install -y python3-pil curl unzip
+
+          # 2. Download makerom & bannertool (full release paths)
+          curl -fL "https://github.com" -o makerom.zip
+          unzip -o makerom.zip -d /usr/local/bin/
+          chmod +x /usr/local/bin/makerom
+
+          curl -fL "https://github.com" -o bannertool.zip
+          unzip -o bannertool.zip
+          cp linux-x86_64/bannertool /usr/local/bin/
+          chmod +x /usr/local/bin/bannertool
+
+          # 3. Generate custom 48x48 icon, 256x128 banner, and silent WAV
+          python3 - << 'PYEOF'
+          import wave
+          from PIL import Image, ImageDraw
+
+          # 48x48 Icon
+          img = Image.new("RGBA", (48, 48), (15, 25, 55, 255))
+          d = ImageDraw.Draw(img)
+          d.rectangle([1, 1, 46, 46], outline=(0, 220, 255, 255), width=2)
+          body = [(24, 6), (29, 17), (41, 19), (32, 27), (35, 39), (24, 33), (13, 39), (16, 27), (7, 19), (19, 17)]
+          d.polygon(body, fill=(65, 165, 255, 255), outline=(180, 235, 255, 255))
+          d.polygon([(24, 3), (27, 9), (21, 9)], fill=(120, 210, 255, 255))
+          d.ellipse([18, 20, 21, 26], fill=(10, 15, 35, 255))
+          d.ellipse([27, 20, 30, 26], fill=(10, 15, 35, 255))
+          d.point((19, 21), fill=(255, 255, 255, 255))
+          d.point((28, 21), fill=(255, 255, 255, 255))
+          img.save("icon.png")
+
+          # 256x128 Top-Screen Banner
+          banner = Image.new("RGBA", (256, 128), (10, 18, 42, 255))
+          bd = ImageDraw.Draw(banner)
+          bd.rectangle([3, 3, 252, 124], outline=(0, 220, 255, 255), width=2)
+          for sx, sy in [(30, 25), (220, 30), (50, 100), (200, 95), (185, 22), (70, 35)]:
+              bd.ellipse([sx, sy, sx+3, sy+3], fill=(180, 240, 255, 255))
+          b_body = [(128, 16), (141, 45), (173, 50), (149, 71), (156, 103), (128, 87), (100, 103), (107, 71), (83, 50), (115, 45)]
+          bd.polygon(b_body, fill=(65, 165, 255, 255), outline=(180, 235, 255, 255))
+          bd.polygon([(128, 8), (136, 24), (120, 24)], fill=(120, 210, 255, 255))
+          bd.ellipse([113, 53, 120, 68], fill=(10, 15, 35, 255))
+          bd.ellipse([136, 53, 143, 68], fill=(10, 15, 35, 255))
+          bd.ellipse([115, 55, 118, 59], fill=(255, 255, 255, 255))
+          bd.ellipse([138, 55, 141, 59], fill=(255, 255, 255, 255))
+          banner.save("banner.png")
+
+          # Silent 0.1s WAV audio for bannertool
+          with wave.open("silent.wav", "w") as w:
+              w.setnchannels(1)
+              w.setsampwidth(2)
+              w.setframerate(22050)
+              w.writeframes(b"\x00\x00" * 2205)
+          PYEOF
+
+          # 4. Build SMDH icon & 3D banner
+          smdhtool --create "Luma 3DS Helper" "Game Scanner & Tips" "Blue Luma" icon.png LumaHelper.smdh
+          bannertool makebanner -i banner.png -a silent.wav -o banner.bin
+
+          # 5. Compile C code into .elf and .3dsx
+          C_FILE=$(find . -maxdepth 3 -iname "*.c" | head -n 1)
+          echo "Compiling: $C_FILE"
+          arm-none-eabi-gcc "$C_FILE" -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -D__3DS__ -I$DEVKITPRO/libctru/include -L$DEVKITPRO/libctru/lib -specs=3dsx.specs -lctru -lm -o LumaHelper.elf
+          3dsxtool LumaHelper.elf LumaHelper.3dsx --smdh=LumaHelper.smdh
+
+          # 6. Create RSF config and package .cia
+          cat << 'RSFEOF' > cia.rsf
+          BasicInfo:
+            Title                   : LumaHelper
+            CompanyCode             : 00
+            ProductCode             : CTR-P-LUMA
+            ContentType             : Application
+            Logo                    : Homebrew
+          TitleInfo:
+            UniqueId                : 0xF8A12
+            Category                : Application
+          Option:
+            UseOnSD                 : true
+            FreeProductCode         : true
+            MediaFootPadding        : false
+            EnableCrypt             : false
+            EnableCompress          : true
+          AccessControlInfo:
+            CoreVersion             : 2
+            DescVersion             : 2
+            ReleaseKernelMajor      : "02"
+            ReleaseKernelMinor      : "33"
+            ExtSaveDataId           : 0xF8A12
+            SystemSaveDataIds       : 0
+            OtherUserSaveDataIds    : 0
+            AccessibleSaveDataIds   : 0
+            FSVersion               : 2
+            HandleTableSize         : 512
+            ServiceAccessControl:
+              - APT:U
+              - am:net
+              - cfg:u
+              - fs:USER
+              - gsp::Gpu
+              - hid:USER
+              - ndm:u
+              - ptm:u
+          SystemControlInfo:
+            SaveDataSize            : 0KB
+            RemasterVersion         : 0
+            StackSize               : 0x40000
+            JumpId                  : 0x000400000F8A1200L
+          RSFEOF
+
+          makerom -f cia -o LumaHelper.cia -elf LumaHelper.elf -rsf cia.rsf -icon LumaHelper.smdh -banner banner.bin
+
       - uses: actions/upload-artifact@v4
         with:
-          name: LumaHelper-3DSX
-          path: LumaHelper.3dsx
+          name: LumaHelper-3DS-Complete
+          path: |
+            LumaHelper.3dsx
+            LumaHelper.cia
+
+      - name: Publish Release for iSH / Direct Download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: LumaHelper Latest Build
+          files: |
+            LumaHelper.3dsx
+            LumaHelper.cia
