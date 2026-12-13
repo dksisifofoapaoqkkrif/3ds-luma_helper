@@ -27,6 +27,7 @@ jobs:
           cmake --build /tmp/bt/build -j
           cp /tmp/bt/build/bannertool /opt/devkitpro/tools/bin/
           git clone --depth 1 --branch makerom-v0.19.0 "$GH/3DSGuy/Project_CTR.git" /tmp/ctr
+          make -C /tmp/ctr/makerom deps -j
           make -C /tmp/ctr/makerom -j
           cp /tmp/ctr/makerom/bin/makerom /opt/devkitpro/tools/bin/
 
