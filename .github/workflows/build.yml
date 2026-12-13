@@ -1,0 +1,36 @@
+name: Build Luna 3DS Helper CIA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkitarm:latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install makerom
+        run: |
+          apt-get update && apt-get install -y wget unzip curl jq
+          URL=$(curl -s https://github.com | jq -r '[.[] | select(.tag_name | startswith("makerom-"))][0].assets[] | select(.name | endswith("ubuntu_x86_64.zip")).browser_download_url')
+          wget -q "$URL" -O makerom.zip
+          unzip -q makerom.zip -d /usr/local/bin/
+          chmod +x /usr/local/bin/makerom
+
+      - name: Compile 3DSX and CIA
+        run: |
+          make
+          make cia
+
+      - name: Upload CIA and 3DSX
+        uses: actions/upload-artifact@v4
+        with:
+          name: Luna3DSHelper-Build
+          path: |
+            Luna3DSHelper.cia
+            Luna3DSHelper.3dsx
