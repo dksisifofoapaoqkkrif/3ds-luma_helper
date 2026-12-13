@@ -26,7 +26,8 @@ jobs:
             source/main.c -lctru -lm -o Luna3DSHelper.elf
 
           /opt/devkitpro/tools/bin/3dsxtool Luna3DSHelper.elf Luna3DSHelper.3dsx
-          makerom -f cia -o Luna3DSHelper.cia -rsf app.rsf -target t -elf Luna3DSHelper.elf
+          MAKEROM=$(which makerom || find /opt/devkitpro /usr -name makerom 2>/dev/null | head -n 1)
+          "$MAKEROM" -f cia -o Luna3DSHelper.cia -rsf app.rsf -target t -elf Luna3DSHelper.elf
 
       - name: Upload CIA and 3DSX
         uses: actions/upload-artifact@v4
