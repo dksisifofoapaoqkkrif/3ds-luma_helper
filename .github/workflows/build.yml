@@ -35,8 +35,8 @@ jobs:
           export PATH="/opt/devkitpro/tools/bin:$PATH"
           if [ ! -f Makefile ]; then
             SRC_DIR="."
-            [ -d source ] && SRC_DIR="source"
-            [ -d src ] && SRC_DIR="src"
+            [ -n "$(find source -maxdepth 1 -name '*.c' 2>/dev/null)" ] && SRC_DIR="source"
+            [ -n "$(find src -maxdepth 1 -name '*.c' 2>/dev/null)" ] && SRC_DIR="src"
             printf '%s\n' \
               'TARGET := LumaHelper' \
               'BUILD := build' \
