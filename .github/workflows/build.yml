@@ -14,7 +14,9 @@ jobs:
           export DEVKITPRO=/opt/devkitpro
           export DEVKITARM=/opt/devkitpro/devkitARM
           export PATH=$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH
-          arm-none-eabi-gcc main.c -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -D__3DS__ -I$DEVKITPRO/libctru/include -L$DEVKITPRO/libctru/lib -specs=3dsx.specs -lctru -lm -o LumaHelper.elf
+          MAIN_FILE=$(find . -name "main.c" | head -n 1)
+          echo "Compiling: $MAIN_FILE"
+          arm-none-eabi-gcc "$MAIN_FILE" -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -D__3DS__ -I$DEVKITPRO/libctru/include -L$DEVKITPRO/libctru/lib -specs=3dsx.specs -lctru -lm -o LumaHelper.elf
           3dsxtool LumaHelper.elf LumaHelper.3dsx
       - uses: actions/upload-artifact@v4
         with:
