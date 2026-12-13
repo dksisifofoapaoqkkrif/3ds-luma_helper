@@ -43,7 +43,9 @@ static int compareGames(const void *a, const void *b) {
     const DetectedGame *ga = (const DetectedGame *)a, *gb = (const DetectedGame *)b;
     if (ga->isCard != gb->isCard) return ga->isCard ? -1 : 1;
     if ((ga->dbIndex >= 0) != (gb->dbIndex >= 0)) return (ga->dbIndex >= 0) ? -1 : 1;
-    return (ga->titleId < gb->titleId) ? -1 : (ga->titleId > gb->titleId);
+    if (ga->titleId < gb->titleId) return -1;
+    if (ga->titleId > gb->titleId) return 1;
+    return 0;
 }
 
 static void scanGames(void) {
