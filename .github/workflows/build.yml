@@ -1,25 +1,19 @@
-name: Build 3DS Homebrew
+name: Build 3DS
 
-on:
-  push:
-    branches: [ "main" ]
-  workflow_dispatch:
+on: [push, workflow_dispatch]
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    container:
-      image: devkitpro/devkitarm:latest
-
+    container: devkitpro/devkitarm:latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Compile 3DSX
-        run: make
-
-      - name: Upload 3DSX artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
+      - name: Build 3DSX
+        run: |
+          source /etc/profile.d/devkit-env.sh
+          arm-none-eabi-gcc main.c -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -D__3DS__ -I$DEVKITPRO/libctru/include -L$DEVKITPRO/libctru/lib -specs=3dsx.specs -lctru -lm -o LumaHelper.elf
+          3dsxtool LumaHelper.elf LumaHelper.3dsx
+      - uses: actions/upload-artifact@v4
         with:
-          name: LumaHelper-3DS
-          path: "*.3dsx"
+          name: LumaHelper-3DSX
+          path: LumaHelper.3dsx
