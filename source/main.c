@@ -124,3 +124,276 @@ static void populateTitleName(DetectedGame *item) {
     if (item->dbIndex >= 0) {
         snprintf(item->titleName, sizeof(item->titleName), "%s", tipDatabase[item->dbIndex].name);
         return;
+    }
+
+    if (item->isNdsCard && item->titleId == 0) {
+        snprintf(item->titleName, sizeof(item->titleName), "DS / DSi Game Card");
+        return;
+    }
+
+    if (item->titleId != 0) {
+        FS_MediaType media = item->isCard ? MEDIATYPE_GAME_CARD : MEDIATYPE_SD;
+        if (tryReadSmdhFromArchive(ARCHIVE_SAVEDATA_AND_CONTENT, item->titleId, media,
+                                   item->titleName, sizeof(item->titleName))) {
+            return;
+        }
+        if (tryReadSmdhFromArchive(ARCHIVE_SDMC, item->titleId, media,
+                                   item->titleName, sizeof(item->titleName))) {
+            return;
+        }
+    }
+
+    if (item->isNdsCard) {
+        snprintf(item->titleName, sizeof(item->titleName), "DS / DSi Title");
+    } else {
+        snprintf(item->titleName, sizeof(item->titleName), "Unlisted 3DS Title");
+    }
+}
+
+static int compareGames(const void *a, const void *b) {
+    const DetectedGame *ga = (const DetectedGame *)a;
+    const DetectedGame *gb = (const DetectedGame *)b;
+    if (ga->isCard != gb->isCard) return ga->isCard ? -1 : 1;
+    if ((ga->dbIndex >= 0) != (gb->dbIndex >= 0)) return (ga->dbIndex >= 0) ? -1 : 1;
+    int nameCmp = strcmp(ga->titleName, gb->titleName);
+    if (nameCmp != 0) return nameCmp;
+    if (ga->titleId < gb->titleId) return -1;
+    if (ga->titleId > gb->titleId) return 1;
+    return 0;
+}
+
+static void scanGames(bool resetSelection) {
+    detectedCount = 0;
+    bool cardInserted = false;
+
+    if (R_SUCCEEDED(FSUSER_CardSlotIsInserted(&cardInserted)) && cardInserted) {
+        u32 cardCount = 0;
+        bool addedCard = false;
+        if (R_SUCCEEDED(lastAmRes) && R_SUCCEEDED(AM_GetTitleCount(MEDIATYPE_GAME_CARD, &cardCount)) && cardCount > 0) {
+            u64 *cardIds = (u64 *)calloc(cardCount, sizeof(u64));
+            if (cardIds && R_SUCCEEDED(AM_GetTitleList(NULL, MEDIATYPE_GAME_CARD, cardCount, cardIds))) {
+                for (u32 i = 0; i < cardCount && detectedCount < MAX_DETECTED; i++) {
+                    if (cardIds[i] == 0) continue;
+                    u32 high = (u32)(cardIds[i] >> 32);
+                    DetectedGame entry = {
+                        .titleId = cardIds[i],
+                        .isCard = true,
+                        .isNdsCard = (high == 0x00048000U || high == 0x00048004U),
+                        .dbIndex = findTipIndex(cardIds[i]),
+                        .titleName = {0}
+                    };
+                    populateTitleName(&entry);
+                    detected[detectedCount++] = entry;
+                    addedCard = true;
+                }
+            }
+            free(cardIds);
+        }
+        if (!addedCard && detectedCount < MAX_DETECTED) {
+            DetectedGame entry = {
+                .titleId = 0,
+                .isCard = true,
+                .isNdsCard = true,
+                .dbIndex = -1,
+                .titleName = "DS / DSi Game Card"
+            };
+            detected[detectedCount++] = entry;
+        }
+    }
+
+    if (R_SUCCEEDED(lastAmRes)) {
+        u32 sdCount = 0;
+        if (R_SUCCEEDED(AM_GetTitleCount(MEDIATYPE_SD, &sdCount)) && sdCount > 0) {
+            u64 *sdIds = (u64 *)calloc(sdCount, sizeof(u64));
+            if (sdIds && R_SUCCEEDED(AM_GetTitleList(NULL, MEDIATYPE_SD, sdCount, sdIds))) {
+                for (u32 i = 0; i < sdCount && detectedCount < MAX_DETECTED; i++) {
+                    if ((u32)(sdIds[i] >> 32) != 0x00040000U) continue;
+                    DetectedGame entry = {
+                        .titleId = sdIds[i],
+                        .isCard = false,
+                        .isNdsCard = false,
+                        .dbIndex = findTipIndex(sdIds[i]),
+                        .titleName = {0}
+                    };
+                    populateTitleName(&entry);
+                    detected[detectedCount++] = entry;
+                }
+            }
+            free(sdIds);
+        }
+    }
+
+    if (detectedCount > 1) {
+        qsort(detected, (size_t)detectedCount, sizeof(DetectedGame), compareGames);
+    }
+
+    if (resetSelection) {
+        selectedIdx = 0;
+    } else if (selectedIdx >= detectedCount) {
+        selectedIdx = (detectedCount > 0) ? (detectedCount - 1) : 0;
+    }
+}
+
+static void drawUI(PrintConsole *top, PrintConsole *bottom) {
+    consoleSelect(top);
+    consoleClear();
+    printf("\x1b[36m  .---.   LUMA 3DS HELPER (EUR)\n"
+           " /  o  \\  ---------------------\n"
+           "|  \\_/  | A:Info  X:Rescan\n"
+           " \\_____/  L/R:Page Start:Exit\x1b[0m\n\n");
+
+    if (R_FAILED(lastAmRes)) {
+        printf("\x1b[31mamInit error: 0x%08" PRIX32 "\x1b[0m\n\n", (u32)lastAmRes);
+    }
+
+    if (statusNote[0] != '\0') {
+        printf("\x1b[33m%s\x1b[0m\n\n", statusNote);
+    }
+
+    if (detectedCount == 0) {
+        printf("Keine 3DS-Titel auf Card oder SD.\nModul einstecken oder X druecken.\n");
+    } else {
+        DetectedGame *cur = &detected[selectedIdx];
+        printf("Name:   %.38s\n", cur->titleName);
+        printf("Quelle: %s\n", cur->isCard ? "\x1b[35mGAME CARD\x1b[0m" : "\x1b[34mSD CARD\x1b[0m");
+        if (cur->titleId != 0) {
+            printf("TID:    %016" PRIX64 "\n\n", cur->titleId);
+        } else {
+            printf("TID:    N/A (DS Cartridge)\n\n");
+        }
+
+        if (cur->dbIndex >= 0) {
+            printf("\x1b[32mEUR Tipp:\x1b[0m\n%s\n", tipDatabase[cur->dbIndex].tip);
+        } else if (cur->isNdsCard) {
+            printf("\x1b[33mDS / DSi Modul:\x1b[0m\nBeim Start Start/Select halten fuer\nnatives 1:1-Pixelbild.\n");
+        } else {
+            printf("\x1b[33mAllgemeiner CFW-Tipp:\x1b[0m\nIm Spiel L+Unten+Select fuer Rosalina\n(Screenshots, N3DS-Clock).\n");
+        }
+    }
+
+    consoleSelect(bottom);
+    consoleClear();
+    printf("Titel [%d/%d] (* = EUR Tipp)\n---------------------------------------\n",
+           (detectedCount > 0) ? (selectedIdx + 1) : 0, detectedCount);
+
+    int start = (selectedIdx >= VISIBLE_ROWS / 2) ? (selectedIdx - VISIBLE_ROWS / 2) : 0;
+    if (start + VISIBLE_ROWS > detectedCount) start = detectedCount - VISIBLE_ROWS;
+    if (start < 0) start = 0;
+
+    for (int i = start; i < detectedCount && i < start + VISIBLE_ROWS; i++) {
+        char idBuf[12];
+        if (detected[i].titleId != 0) {
+            snprintf(idBuf, sizeof(idBuf), "%08" PRIX32, (u32)(detected[i].titleId & 0xFFFFFFFFU));
+        } else {
+            snprintf(idBuf, sizeof(idBuf), "NDS-CART");
+        }
+        printf("%s%s%c %-21.21s %s\n",
+               (i == selectedIdx) ? ">" : " ",
+               detected[i].isCard ? "[C]" : "[S]",
+               (detected[i].dbIndex >= 0) ? '*' : ' ',
+               detected[i].titleName,
+               idBuf);
+    }
+}
+
+int main(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+
+    osSetSpeedupEnable(true);
+    gfxInitDefault();
+    gfxSetDoubleBuffering(GFX_TOP, false);
+    gfxSetDoubleBuffering(GFX_BOTTOM, false);
+    gfxFlushBuffers();
+    gspWaitForVBlank();
+
+    lastAmRes = amInit();
+    lastCfgRes = cfguInit();
+    if (R_SUCCEEDED(lastCfgRes)) {
+        u8 lang = 0;
+        if (R_SUCCEEDED(CFGU_GetSystemLanguage(&lang))) {
+            systemLang = lang;
+        }
+    }
+
+    PrintConsole topScreen, bottomScreen;
+    consoleInit(GFX_TOP, &topScreen);
+    consoleInit(GFX_BOTTOM, &bottomScreen);
+    hidSetRepeatParameters(18, 5);
+
+    bool lastCardState = false;
+    FSUSER_CardSlotIsInserted(&lastCardState);
+    scanGames(true);
+    drawUI(&topScreen, &bottomScreen);
+
+    u32 pollFrames = 0;
+    int settleFrames = 0;
+
+    while (aptMainLoop()) {
+        hidScanInput();
+        u32 kDown = hidKeysDown();
+        u32 kRepeat = hidKeysDownRepeat();
+
+        if (kDown & KEY_START) break;
+
+        bool needsRedraw = false;
+        if (detectedCount > 0) {
+            if (kRepeat & KEY_DOWN) {
+                selectedIdx = (selectedIdx + 1) % detectedCount;
+                statusNote[0] = '\0';
+                needsRedraw = true;
+            } else if (kRepeat & KEY_UP) {
+                selectedIdx = (selectedIdx - 1 + detectedCount) % detectedCount;
+                statusNote[0] = '\0';
+                needsRedraw = true;
+            } else if (kRepeat & (KEY_RIGHT | KEY_R)) {
+                selectedIdx = (selectedIdx + 10 >= detectedCount) ? (detectedCount - 1) : (selectedIdx + 10);
+                statusNote[0] = '\0';
+                needsRedraw = true;
+            } else if (kRepeat & (KEY_LEFT | KEY_L)) {
+                selectedIdx = (selectedIdx - 10 < 0) ? 0 : (selectedIdx - 10);
+                statusNote[0] = '\0';
+                needsRedraw = true;
+            } else if (kDown & KEY_A) {
+                snprintf(statusNote, sizeof(statusNote),
+                         "Titel ueber HOME-Menue starten (START=Beenden)");
+                needsRedraw = true;
+            }
+        }
+
+        if (kDown & KEY_X) {
+            statusNote[0] = '\0';
+            scanGames(false);
+            needsRedraw = true;
+        }
+
+        if (settleFrames > 0) {
+            if (--settleFrames == 0) {
+                statusNote[0] = '\0';
+                scanGames(true);
+                needsRedraw = true;
+            }
+        } else if (++pollFrames >= 15) {
+            pollFrames = 0;
+            bool curCardState = false;
+            if (R_SUCCEEDED(FSUSER_CardSlotIsInserted(&curCardState)) && curCardState != lastCardState) {
+                lastCardState = curCardState;
+                settleFrames = 30;
+            }
+        }
+
+        if (needsRedraw) {
+            drawUI(&topScreen, &bottomScreen);
+        }
+
+        gfxFlushBuffers();
+        gspWaitForVBlank();
+    }
+
+    if (R_SUCCEEDED(lastCfgRes)) cfguExit();
+    if (R_SUCCEEDED(lastAmRes)) amExit();
+    gfxExit();
+    osSetSpeedupEnable(false);
+
+    return 0;
+}
