@@ -85,10 +85,11 @@ static bool tryReadSmdhFromArchive(FS_ArchiveID archiveId, u64 titleId, FS_Media
     u32 low = (u32)(titleId & 0xFFFFFFFFULL);
     u32 high = (u32)(titleId >> 32);
     u32 pathData[3] = { low, high, media };
+    FS_Path archivePath = { PATH_EMPTY, 0, NULL };
     FS_Path filePath = { PATH_BINARY, sizeof(pathData), pathData };
 
     Handle fileHandle = 0;
-    if (R_FAILED(FSUSER_OpenFileDirectly(&fileHandle, archiveId, filePath, FS_OPEN_READ, 0))) {
+    if (R_FAILED(FSUSER_OpenFileDirectly(&fileHandle, archiveId, archivePath, filePath, FS_OPEN_READ, 0))) {
         return false;
     }
 
@@ -295,7 +296,7 @@ static void drawUI(PrintConsole *top, PrintConsole *bottom) {
         } else if (cur->isNdsCard) {
             printf("\x1b[33mDS / DSi Modul:\x1b[0m\nBeim Start Start/Select halten fuer\nnatives 1:1-Pixelbild.\n");
         } else {
-            printf("\x1b[33mAllgemeiner CFW-Tipp:\x1b[0m\nIm Spiel L+Unten+Select fuer Rosalina\n(Cheats, Screenshots, N3DS-Clock).\n");
+            printf("\x1b[33mAllgemeiner CFW-Tipp:\x1b[0m\nIm Spiel L+Unten+Select fuer Rosalina\n(Screenshots, N3DS-Clock).\n");
         }
     }
 
