@@ -1,178 +1,127 @@
-#include <3ds.h>
-#include <inttypes.h>
-#include <stdio.h>
-#include <stdlib.h>
+name: Build 3DS Homebrew
 
-#define MAX_DETECTED 128
-#define TIP_DB_COUNT 6
-#define VISIBLE_ROWS 20
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
 
-typedef struct { u64 titleId; const char *name; const char *tip; } GameTip;
-typedef struct { u64 titleId; bool isCard; bool isNdsCard; int dbIndex; } DetectedGame;
+permissions:
+  contents: write
 
-static const GameTip tipDatabase[TIP_DB_COUNT] = {
-    { 0x00040000001B5000ULL, "Pokemon Ultra Sun (EUR/WW)",
-      "Hold L+R+Start/Select for soft reset.\nEnable Luma game patching for ROM hacks." },
-    { 0x00040000001B5100ULL, "Pokemon Ultra Moon (EUR/WW)",
-      "Back up your save with Checkpoint before\ntrading online or editing in PKSM." },
-    { 0x0004000000086400ULL, "AC: New Leaf (EUR)",
-      "Install the Welcome amiibo update CIA\nto unlock RV campgrounds & MEOW coupons." },
-    { 0x0004000000198F00ULL, "AC: New Leaf Welcome amiibo (EUR)",
-      "Press L+Down+Select for Rosalina menu\nto take lossless PNG town screenshots." },
-    { 0x0004000000030700ULL, "Mario Kart 7 (EUR)",
-      "Supports CTGP-7 modpack via Luma3DS\ngame patching on EUR carts & digital." },
-    { 0x0004000000033600ULL, "Zelda: Ocarina of Time 3D (EUR)",
-      "On New 3DS, enable Clock+L2 in Rosalina\nfor smoother 30 FPS in Hyrule Field." }
-};
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
 
-static DetectedGame detected[MAX_DETECTED];
-static int detectedCount = 0, selectedIdx = 0;
+      - name: Build bannertool and makerom
+        run: |
+          apt-get update && apt-get install -y cmake git build-essential python3
+          GH="https://""github.com"
+          git clone --depth 1 --branch 1.2.3 "$GH/carstene1ns/3ds-bannertool.git" /tmp/bt
+          cmake -S /tmp/bt -B /tmp/bt/build -DCMAKE_CXX_FLAGS="-include cstdint"
+          cmake --build /tmp/bt/build -j && cp /tmp/bt/build/bannertool /opt/devkitpro/tools/bin/
+          git clone --depth 1 --branch makerom-v0.19.0 "$GH/3DSGuy/Project_CTR.git" /tmp/ctr
+          make -C /tmp/ctr/makerom deps -j && make -C /tmp/ctr/makerom -j
+          cp /tmp/ctr/makerom/bin/makerom /opt/devkitpro/tools/bin/
 
-static int findTipIndex(u64 tid) {
-    for (int i = 0; i < TIP_DB_COUNT; i++) if (tipDatabase[i].titleId == tid) return i;
-    return -1;
-}
+      - name: Compile CIA
+        run: |
+          export PATH="/opt/devkitpro/tools/bin:$PATH"
+          rm -f LumaHelper.cia LumaHelper.3dsx LumaHelper.elf build.rsf assets/banner.png assets/icon.png assets/audio.wav
+          make clean || true
+          make -j
+          mkdir -p build assets
+          ELF_FILE=$(find . -maxdepth 1 -name '*.elf' | head -n 1)
+          test -n "$ELF_FILE"
+          python3 -c 'import struct,zlib,wave; mk=lambda p,w,h:open(p,"wb").write(b"\x89PNG\r\n\x1a\n"+(lambda t,d:struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff))(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+(lambda t,d:struct.pack(">I",len(d))+t+d+struct.pack(">I",zlib.crc32(t+d)&0xffffffff))(b"IDAT",zlib.compress(b"".join(b"\x00"+b"\x1e\x90\xff"*w for _ in range(h))))+b"\x00\x00\x00\x00IEND\xaeB`\x82"); mk("assets/banner.png",256,128); mk("assets/icon.png",48,48); wf=wave.open("assets/audio.wav","wb"); wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(22050); wf.writeframes(b"\x00\x00"*11025); wf.close()'
+          printf '%s\n' \
+            'BasicInfo:' \
+            '  Title: "LumaHelper"' \
+            '  CompanyCode: "00"' \
+            '  ProductCode: "CTR-H-LMHP"' \
+            '  ContentType: Application' \
+            '  Logo: Homebrew' \
+            'TitleInfo:' \
+            '  UniqueId: 0x0FF398' \
+            '  Category: Application' \
+            'Option:' \
+            '  UseOnSD: true' \
+            '  FreeProductCode: true' \
+            '  MediaFootPadding: false' \
+            '  EnableCrypt: false' \
+            'AccessControlInfo:' \
+            '  CoreVersion: 2' \
+            '  DescVersion: 2' \
+            '  ReleaseKernelMajor: "02"' \
+            '  ReleaseKernelMinor: "33"' \
+            '  ExtSaveDataId: 0x0FF398' \
+            '  HandleTableSize: 0x200' \
+            '  IdealProcessor: 0' \
+            '  AffinityMask: 1' \
+            '  Priority: 48' \
+            '  MaxCpu: 0' \
+            '  SystemMode: 64MB' \
+            '  SystemModeExt: Legacy' \
+            '  CpuSpeed: 268MHz' \
+            '  EnableL2Cache: false' \
+            '  MemoryType: Application' \
+            '  SystemCallAccess:' \
+            '    ControlMemory: 1' \
+            '    QueryMemory: 2' \
+            '    ExitProcess: 3' \
+            '    CreateThread: 8' \
+            '    ExitThread: 9' \
+            '    SleepThread: 10' \
+            '    CreateMutex: 19' \
+            '    ReleaseMutex: 20' \
+            '    CreateSemaphore: 21' \
+            '    ReleaseSemaphore: 22' \
+            '    CreateEvent: 23' \
+            '    SignalEvent: 24' \
+            '    ClearEvent: 25' \
+            '    CreateMemoryBlock: 30' \
+            '    MapMemoryBlock: 31' \
+            '    UnmapMemoryBlock: 32' \
+            '    CloseHandle: 35' \
+            '    WaitSynchronization1: 36' \
+            '    WaitSynchronizationN: 37' \
+            '    ArbitrateAddress: 38' \
+            '    DuplicateHandle: 39' \
+            '    GetSystemTick: 40' \
+            '    GetProcessInfo: 43' \
+            '    GetThreadInfo: 44' \
+            '    ConnectToPort: 45' \
+            '    SendSyncRequest: 50' \
+            '    OpenProcess: 51' \
+            '    GetProcessId: 53' \
+            '    GetThreadId: 55' \
+            '    OutputDebugString: 61' \
+            '  InterruptNumbers:' \
+            '  FileSystemAccess:' \
+            '    - DirectSdmc' \
+            '  ServiceAccessControl:' \
+            '    - am:net' \
+            '    - am:u' \
+            '    - cfg:u' \
+            '    - fs:USER' \
+            '    - gsp::Gpu' \
+            '    - hid:USER' \
+            '    - apt:U' \
+            'SystemControlInfo:' \
+            '  SaveDataSize: 0KB' \
+            '  RemasterVersion: 0' \
+            '  StackSize: 0x00040000' \
+            '  JumpId: 0x000400000FF39800' > build.rsf
+          bannertool makebanner -i assets/banner.png -a assets/audio.wav -o build/banner.bnr
+          bannertool makesmdh -s "Luma Helper" -l "EUR Game Tips & Scanner" -p "Homebrew" -i assets/icon.png -o build/icon.smdh
+          makerom -f cia -o LumaHelper.cia -elf "$ELF_FILE" -rsf build.rsf -banner build/banner.bnr -icon build/icon.smdh
+          test -f LumaHelper.cia
 
-static int compareGames(const void *a, const void *b) {
-    const DetectedGame *ga = (const DetectedGame *)a, *gb = (const DetectedGame *)b;
-    if (ga->isCard != gb->isCard) return ga->isCard ? -1 : 1;
-    if ((ga->dbIndex >= 0) != (gb->dbIndex >= 0)) return (ga->dbIndex >= 0) ? -1 : 1;
-    if (ga->titleId < gb->titleId) return -1;
-    if (ga->titleId > gb->titleId) return 1;
-    return 0;
-}
-
-static void scanGames(void) {
-    detectedCount = 0;
-    bool cardInserted = false;
-    if (R_SUCCEEDED(FSUSER_CardSlotIsInserted(&cardInserted)) && cardInserted) {
-        u32 cardCount = 0;
-        bool addedCard = false;
-        if (R_SUCCEEDED(AM_GetTitleCount(MEDIATYPE_GAME_CARD, &cardCount)) && cardCount > 0) {
-            if (cardCount > 8) cardCount = 8;
-            u64 cardIds[8] = {0};
-            if (R_SUCCEEDED(AM_GetTitleList(NULL, MEDIATYPE_GAME_CARD, cardCount, cardIds))) {
-                for (u32 i = 0; i < cardCount && detectedCount < MAX_DETECTED; i++) {
-                    if (cardIds[i] == 0) continue;
-                    u32 high = (u32)(cardIds[i] >> 32);
-                    detected[detectedCount++] = (DetectedGame){
-                        cardIds[i], true, (high == 0x00048000U || high == 0x00048004U), findTipIndex(cardIds[i])
-                    };
-                    addedCard = true;
-                }
-            }
-        }
-        if (!addedCard && detectedCount < MAX_DETECTED)
-            detected[detectedCount++] = (DetectedGame){ 0, true, true, -1 };
-    }
-    u32 sdCount = 0;
-    if (R_SUCCEEDED(AM_GetTitleCount(MEDIATYPE_SD, &sdCount)) && sdCount > 0) {
-        u64 *sdIds = (u64 *)calloc(sdCount, sizeof(u64));
-        if (sdIds && R_SUCCEEDED(AM_GetTitleList(NULL, MEDIATYPE_SD, sdCount, sdIds))) {
-            for (u32 i = 0; i < sdCount && detectedCount < MAX_DETECTED; i++) {
-                if ((u32)(sdIds[i] >> 32) != 0x00040000U) continue;
-                detected[detectedCount++] = (DetectedGame){ sdIds[i], false, false, findTipIndex(sdIds[i]) };
-            }
-        }
-        free(sdIds);
-    }
-    if (detectedCount > 1) qsort(detected, (size_t)detectedCount, sizeof(DetectedGame), compareGames);
-    if (selectedIdx >= detectedCount) selectedIdx = (detectedCount > 0) ? (detectedCount - 1) : 0;
-}
-
-static void drawUI(PrintConsole *top, PrintConsole *bottom) {
-    consoleSelect(top);
-    consoleClear();
-    printf("\x1b[36m     .---.     LUMA 3DS HELPER (EUR)\n"
-           "    /  o  \\    -----------------------\n"
-           "   |  \\_/  |   D-Pad: Move | X: Rescan\n"
-           "    \\_____/    L/R: Page   | Start: Exit\x1b[0m\n\n");
-    if (detectedCount == 0) {
-        printf("No 3DS titles found on Game Card or SD.\nInsert a 3DS cart or press X to rescan.\n");
-    } else {
-        DetectedGame *cur = &detected[selectedIdx];
-        printf("Source:   %s\n", cur->isCard ? "\x1b[35mGAME CARD\x1b[0m" : "\x1b[34mSD CARD\x1b[0m");
-        if (cur->titleId != 0) printf("Title ID: %016" PRIX64 "\n\n", cur->titleId);
-        else printf("Title ID: N/A (DS Cartridge)\n\n");
-        if (cur->dbIndex >= 0) {
-            printf("\x1b[32m%s\x1b[0m\n\nEUR Homebrew Tip:\n%s\n",
-                   tipDatabase[cur->dbIndex].name, tipDatabase[cur->dbIndex].tip);
-        } else if (cur->isNdsCard) {
-            printf("\x1b[33mNintendo DS / DSi Cartridge\x1b[0m\n\n"
-                   "DS Mode Tip:\nHold Start or Select while booting to\nrun in native 1:1 DS pixel resolution.\n");
-        } else {
-            printf("\x1b[33mUnlisted 3DS Application\x1b[0m\n\n"
-                   "General Tip:\nPress L+Down+Select in-game to open the\nLuma3DS Rosalina menu (cheats/screen).\n");
-        }
-    }
-    consoleSelect(bottom);
-    consoleClear();
-    printf("Titles [%d/%d] (* = EUR Tip)\n---------------------------------------\n",
-           (detectedCount > 0) ? (selectedIdx + 1) : 0, detectedCount);
-    int start = (selectedIdx >= VISIBLE_ROWS / 2) ? (selectedIdx - VISIBLE_ROWS / 2) : 0;
-    if (start + VISIBLE_ROWS > detectedCount) start = detectedCount - VISIBLE_ROWS;
-    if (start < 0) start = 0;
-    for (int i = start; i < detectedCount && i < start + VISIBLE_ROWS; i++) {
-        const char *label = (detected[i].dbIndex >= 0) ? tipDatabase[detected[i].dbIndex].name
-                          : (detected[i].isNdsCard ? "DS / DSi Game Card" : "Unlisted Title");
-        char idBuf[16];
-        if (detected[i].titleId != 0) snprintf(idBuf, sizeof(idBuf), "%08" PRIX32, (u32)(detected[i].titleId & 0xFFFFFFFFU));
-        else snprintf(idBuf, sizeof(idBuf), "NDS-CART");
-        printf("%s%s%c %-22.22s %s\n", (i == selectedIdx) ? ">" : " ",
-               detected[i].isCard ? "[C]" : "[S]", (detected[i].dbIndex >= 0) ? '*' : ' ', label, idBuf);
-    }
-}
-
-int main(int argc, char **argv) {
-    (void)argc; (void)argv;
-    osSetSpeedupEnable(true);
-    gfxInitDefault();
-    gfxSetDoubleBuffering(GFX_TOP, false);
-    gfxSetDoubleBuffering(GFX_BOTTOM, false);
-    Result amRes = amInit();
-    PrintConsole topScreen, bottomScreen;
-    consoleInit(GFX_TOP, &topScreen);
-    consoleInit(GFX_BOTTOM, &bottomScreen);
-    hidSetRepeatParameters(18, 5);
-    bool lastCardState = false;
-    FSUSER_CardSlotIsInserted(&lastCardState);
-    scanGames();
-    drawUI(&topScreen, &bottomScreen);
-    u32 pollFrames = 0;
-    int settleFrames = 0;
-    while (aptMainLoop()) {
-        hidScanInput();
-        u32 kDown = hidKeysDown(), kRepeat = hidKeysDownRepeat();
-        if (kDown & KEY_START) break;
-        bool needsRedraw = false;
-        if (detectedCount > 0) {
-            if (kRepeat & KEY_DOWN) { selectedIdx = (selectedIdx + 1) % detectedCount; needsRedraw = true; }
-            else if (kRepeat & KEY_UP) { selectedIdx = (selectedIdx - 1 + detectedCount) % detectedCount; needsRedraw = true; }
-            else if (kRepeat & (KEY_RIGHT | KEY_R)) {
-                selectedIdx = (selectedIdx + 10 >= detectedCount) ? (detectedCount - 1) : (selectedIdx + 10);
-                needsRedraw = true;
-            } else if (kRepeat & (KEY_LEFT | KEY_L)) {
-                selectedIdx = (selectedIdx - 10 < 0) ? 0 : (selectedIdx - 10);
-                needsRedraw = true;
-            }
-        }
-        if (kDown & KEY_X) { scanGames(); needsRedraw = true; }
-        if (settleFrames > 0) {
-            if (--settleFrames == 0) { scanGames(); needsRedraw = true; }
-        } else if (++pollFrames >= 15) {
-            pollFrames = 0;
-            bool curCardState = false;
-            if (R_SUCCEEDED(FSUSER_CardSlotIsInserted(&curCardState)) && curCardState != lastCardState) {
-                lastCardState = curCardState;
-                settleFrames = 30;
-            }
-        }
-        if (needsRedraw) drawUI(&topScreen, &bottomScreen);
-        gfxFlushBuffers();
-        gspWaitForVBlank();
-    }
-    if (R_SUCCEEDED(amRes)) amExit();
-    gfxExit();
-    osSetSpeedupEnable(false);
-    return 0;
-}
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest Build
+          files: LumaHelper.cia
