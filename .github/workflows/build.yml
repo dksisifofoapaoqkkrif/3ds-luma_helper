@@ -35,7 +35,7 @@ jobs:
           make -C /tmp/ctr/makerom -j
           cp /tmp/ctr/makerom/bin/makerom /opt/devkitpro/tools/bin/
 
-      - name: Compile CIA
+      - name: Compile 3DSX and CIA
         run: |
           set -e
           export PATH="/opt/devkitpro/tools/bin:$PATH"
@@ -45,7 +45,11 @@ jobs:
           mkdir -p build assets
 
           ELF_FILE=$(find . -maxdepth 1 -name '*.elf' | head -n 1)
+          TDSX_FILE=$(find . -maxdepth 1 -name '*.3dsx' | head -n 1)
           test -n "$ELF_FILE"
+          if [ -n "$TDSX_FILE" ] && [ "$TDSX_FILE" != "./LumaHelper.3dsx" ]; then
+            cp "$TDSX_FILE" LumaHelper.3dsx
+          fi
 
           python3 - <<'EOF'
           import struct, zlib, wave
@@ -70,7 +74,15 @@ jobs:
               wf.writeframes(b"\x00\x00" * 11025)
           EOF
 
-          cat <<'EOF' > build.rsf
+          bannertool makebanner -i assets/banner.png -a assets/audio.wav -o build/banner.bnr
+          bannertool makesmdh -s "Luma Helper" -l "EUR Game Tips & Scanner" -p "Homebrew" -i assets/icon.png -o build/icon.smdh
+
+          RSF_TEMPLATE=$(find /opt/devkitpro -name "*.rsf" | head -n 1)
+          if [ -n "$RSF_TEMPLATE" ]; then
+            cp "$RSF_TEMPLATE" build.rsf
+            sed -i 's/UniqueId:.*/UniqueId: 0x0FF410/' build.rsf || true
+          else
+            cat <<'EOF' > build.rsf
           BasicInfo:
             Title: "LumaHelper"
             CompanyCode: "00"
@@ -149,9 +161,8 @@ jobs:
             StackSize: 0x00040000
             JumpId: 0x000400000FF41000
           EOF
+          fi
 
-          bannertool makebanner -i assets/banner.png -a assets/audio.wav -o build/banner.bnr
-          bannertool makesmdh -s "Luma Helper" -l "EUR Game Tips & Scanner" -p "Homebrew" -i assets/icon.png -o build/icon.smdh
           makerom -f cia -o LumaHelper.cia -elf "$ELF_FILE" -rsf build.rsf -banner build/banner.bnr -icon build/icon.smdh
           test -f LumaHelper.cia
 
@@ -160,4 +171,6 @@ jobs:
         with:
           tag_name: latest
           name: Latest Build
-          files: LumaHelper.cia
+          files: |
+            LumaHelper.cia
+            LumaHelper.3dsx
