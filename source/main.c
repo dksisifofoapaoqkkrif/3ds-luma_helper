@@ -5,7 +5,7 @@
 #include <string.h>
 
 #define MAX_DETECTED 256
-#define VISIBLE_ROWS 20
+#define VISIBLE_ROWS 19
 
 typedef struct {
     u64 titleId;
@@ -51,6 +51,7 @@ static int selectedIdx = 0;
 static Result lastAmRes = -1;
 static Result lastCfgRes = -1;
 static char statusNote[80] = {0};
+static int ghostFrame = 0;
 
 static int findTipIndex(u64 tid) {
     for (int i = 0; i < TIP_DB_COUNT; i++) {
@@ -121,50 +122,72 @@ static void scanGames(bool resetSelection) {
     }
 }
 
+static void drawGhostLuma(int frame) {
+    const char *bob = (frame % 2 == 0) ? " " : "";
+    const char *eyes = (frame % 4 == 3) ? "- -" : "o o";
+    const char *feet = (frame % 2 == 0) ? "/ \\ / \\" : "\\ / \\ /";
+
+    printf("\x1b[36m%s     .-------.\n", bob);
+    printf("%s    /  LUMA   \\\n", bob);
+    printf("%s   |  ( %s )  |\n", bob, eyes);
+    printf("%s   |    ___    |\n", bob);
+    printf("%s   |  /     \\  |\n", bob);
+    printf("%s   ~ ~ ~ ~ ~ ~ ~\n", bob);
+    printf("%s      %s\x1b[0m\n", bob, feet);
+}
+
 static void drawUI(PrintConsole *top, PrintConsole *bottom) {
     consoleSelect(top);
     consoleClear();
-    printf("\x1b[36mLUMA 3DS HELPER (EUR)\n"
-           "--------------------\n"
-           "A:Info X:Rescan START:Exit\x1b[0m\n\n");
 
-    printf("amInit: 0x%08" PRIX32 "  cfguInit: 0x%08" PRIX32 "\n\n",
-           (u32)lastAmRes, (u32)lastCfgRes);
+    printf("\x1b[1;36m==========================================\n");
+    printf("       LUMA 3DS HELPER // GHOST EDITION\n");
+    printf("==========================================\x1b[0m\n");
+
+    drawGhostLuma(ghostFrame);
+
+    printf("\x1b[37mUp/Down:Select  A:Info  X:Scan  START:Exit\x1b[0m\n");
+    printf("\x1b[34m------------------------------------------\x1b[0m\n");
 
     if (statusNote[0] != '\0') {
-        printf("\x1b[33m%s\x1b[0m\n\n", statusNote);
+        printf("\x1b[1;33m>> %s\x1b[0m\n\n", statusNote);
     }
 
     if (detectedCount == 0) {
-        printf("No titles listed.\n");
+        printf("\x1b[31mNo titles found.\x1b[0m \x1b[37mPress X to rescan.\x1b[0m\n");
     } else {
         DetectedGame *cur = &detected[selectedIdx];
-        printf("Name:   %.30s\n", cur->titleName);
-        printf("Source: %s\n", cur->isCard ? "GAME CARD" : "SD CARD");
-        printf("TID:    %016" PRIX64 "\n\n", cur->titleId);
+        printf("\x1b[1;37mTitle:\x1b[0m  \x1b[1;36m%.32s\x1b[0m\n", cur->titleName);
+        printf("\x1b[1;37mMedia:\x1b[0m  %s\n",
+               cur->isCard ? "\x1b[1;35mGAME CARD\x1b[0m" : "\x1b[1;34mSD CARD\x1b[0m");
+        printf("\x1b[1;37mTID:\x1b[0m    \x1b[33m%016" PRIX64 "\x1b[0m\n\n", cur->titleId);
+
         if (cur->dbIndex >= 0) {
-            printf("\x1b[32mEUR Tip:\x1b[0m\n%s\n", tipDatabase[cur->dbIndex].tip);
+            printf("\x1b[1;32m[EUR GAME TIP]\x1b[0m\n\x1b[37m%s\x1b[0m\n", tipDatabase[cur->dbIndex].tip);
         } else {
-            printf("In-game L+Down+Select = Rosalina menu.\n");
+            printf("\x1b[1;33m[CFW TIP]\x1b[0m\n\x1b[37mPress L+Down+Select in-game for Rosalina.\x1b[0m\n");
         }
     }
 
     consoleSelect(bottom);
     consoleClear();
-    printf("Titles [%d/%d]\n---------------------------------------\n",
-           (detectedCount > 0) ? (selectedIdx + 1) : 0, detectedCount);
+    printf("\x1b[1;35mSCANNER [%d/%d]\x1b[0m \x1b[32m(* = Tip)\x1b[0m\n");
+    printf("\x1b[35m---------------------------------------\x1b[0m\n");
 
     int start = (selectedIdx >= VISIBLE_ROWS / 2) ? (selectedIdx - VISIBLE_ROWS / 2) : 0;
     if (start + VISIBLE_ROWS > detectedCount) start = detectedCount - VISIBLE_ROWS;
     if (start < 0) start = 0;
 
     for (int i = start; i < detectedCount && i < start + VISIBLE_ROWS; i++) {
-        printf("%s%s%c %-21.21s %08" PRIX32 "\n",
-               (i == selectedIdx) ? ">" : " ",
-               detected[i].isCard ? "[C]" : "[S]",
-               (detected[i].dbIndex >= 0) ? '*' : ' ',
+        bool sel = (i == selectedIdx);
+        printf("%s%s%s%c %-19.19s \x1b[33m%08" PRIX32 "\x1b[0m\n",
+               sel ? "\x1b[1;33m>" : " ",
+               detected[i].isCard ? "\x1b[35m[C]\x1b[0m" : "\x1b[34m[S]\x1b[0m",
+               (detected[i].dbIndex >= 0) ? "\x1b[1;32m*" : " ",
                detected[i].titleName,
+               sel ? "\x1b[1;37m" : "\x1b[37m",
                (u32)(detected[i].titleId & 0xFFFFFFFFU));
+        if (sel) printf("\x1b[0m");
     }
 }
 
@@ -184,6 +207,8 @@ int main(int argc, char **argv) {
 
     scanGames(true);
     drawUI(&topScreen, &bottomScreen);
+
+    u32 animTicks = 0;
 
     while (aptMainLoop()) {
         hidScanInput();
@@ -211,6 +236,12 @@ int main(int argc, char **argv) {
         if (kDown & KEY_X) {
             statusNote[0] = '\0';
             scanGames(false);
+            needsRedraw = true;
+        }
+
+        if (++animTicks >= 25) {
+            animTicks = 0;
+            ghostFrame++;
             needsRedraw = true;
         }
 
