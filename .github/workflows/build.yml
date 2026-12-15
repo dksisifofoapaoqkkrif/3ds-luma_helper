@@ -78,7 +78,7 @@ jobs:
             ContentType: Application
             Logo: Homebrew
           TitleInfo:
-            UniqueId: 0x0FF398
+            UniqueId: 0x0FF410
             Category: Application
           Option:
             UseOnSD: true
@@ -90,7 +90,7 @@ jobs:
             DescVersion: 2
             ReleaseKernelMajor: "02"
             ReleaseKernelMinor: "33"
-            ExtSaveDataId: 0x0FF398
+            ExtSaveDataId: 0x0FF410
             HandleTableSize: 0x200
             IdealProcessor: 0
             AffinityMask: 1
@@ -147,7 +147,7 @@ jobs:
             SaveDataSize: 0KB
             RemasterVersion: 0
             StackSize: 0x00040000
-            JumpId: 0x000400000FF39800
+            JumpId: 0x000400000FF41000
           EOF
 
           bannertool makebanner -i assets/banner.png -a assets/audio.wav -o build/banner.bnr
