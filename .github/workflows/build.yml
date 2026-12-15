@@ -105,38 +105,6 @@ jobs:
             CpuSpeed: 268MHz
             EnableL2Cache: false
             MemoryType: Application
-            SystemCallAccess:
-              ControlMemory: 1
-              QueryMemory: 2
-              ExitProcess: 3
-              CreateThread: 8
-              ExitThread: 9
-              SleepThread: 10
-              CreateMutex: 19
-              ReleaseMutex: 20
-              CreateSemaphore: 21
-              ReleaseSemaphore: 22
-              CreateEvent: 23
-              SignalEvent: 24
-              ClearEvent: 25
-              CreateMemoryBlock: 30
-              MapMemoryBlock: 31
-              UnmapMemoryBlock: 32
-              CloseHandle: 35
-              WaitSynchronization1: 36
-              WaitSynchronizationN: 37
-              ArbitrateAddress: 38
-              DuplicateHandle: 39
-              GetSystemTick: 40
-              GetProcessInfo: 43
-              GetThreadInfo: 44
-              ConnectToPort: 45
-              SendSyncRequest: 50
-              OpenProcess: 51
-              GetProcessId: 53
-              GetThreadId: 55
-              OutputDebugString: 61
-            InterruptNumbers:
             FileSystemAccess:
               - DirectSdmc
             ServiceAccessControl:
